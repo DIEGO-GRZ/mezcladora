@@ -70,9 +70,6 @@ kbd+kbd{margin-left:3px}
 .wl{font:700 14px var(--cond);width:16px}
 .waveRow[data-deck=A] .wl{color:var(--a)} .waveRow[data-deck=B] .wl{color:var(--b)}
 .wave{flex:1;height:28px;background:var(--bg);border-radius:6px;position:relative;overflow:hidden}
-.wfill{position:absolute;inset:0 auto 0 0;width:0;opacity:.35}
-.waveRow[data-deck=A] .wfill{background:var(--a)} .waveRow[data-deck=B] .wfill{background:var(--b)}
-.wavesHint{position:absolute;right:16px;top:50%;transform:translateY(-50%);font-size:12px;color:var(--muted);pointer-events:none}
 
 /* ---------- Decks ---------- */
 .decks{display:flex;flex-wrap:wrap;gap:12px;align-items:stretch}
@@ -231,7 +228,14 @@ select{background:var(--bg);color:var(--text);border:1px solid var(--line);borde
 .nameBtns span{flex:1}
 
 /* ---------- Vista única (como VirtualDJ): decks compactos, biblioteca grande, sin desplazar ---------- */
-.waves{display:none} /* la franja de formas de onda vuelve en la etapa 3, con la onda real */
+/* Franja de formas de onda: cabezal fijo al centro */
+.waves{padding:6px 10px;gap:4px}
+.wave{height:30px;background:var(--bg)}
+.wcv{position:absolute;inset:0;width:100%;height:100%}
+.wmsg{position:absolute;left:50%;top:50%;transform:translate(8px,-50%);font-size:11px;color:var(--muted);pointer-events:none}
+.wcentro{position:absolute;top:4px;bottom:4px;left:calc(50% + 13px);width:2px;margin-left:-1px;background:var(--text);border-radius:1px;pointer-events:none}
+.bar .ovw{position:absolute;inset:0;width:100%;height:100%}
+.bar .fill{background:rgba(13,15,18,.55)} /* lo ya sonado se oscurece */
 .deck{gap:8px;padding:12px}
 .deck.live{padding:11px}
 .row8{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}
@@ -307,6 +311,7 @@ select{background:var(--bg);color:var(--text);border:1px solid var(--line);borde
   .title{font-size:16px;min-height:21px} .sub{font-size:12px;min-height:16px}
   .bpm{font-size:22px} .bpmRow{margin-top:3px}
   .bar{height:24px}
+  .waves{padding:4px 8px;gap:3px} .wave{height:24px}
   .times{margin-top:2px}
   .drop{padding:4px;font-size:12px}
   .mixer{padding:8px;gap:6px}

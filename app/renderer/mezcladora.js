@@ -82,6 +82,114 @@ function holdParam(p) {
   else { const v = p.value; p.cancelScheduledValues(0); p.setValueAtTime(v, t); }
 }
 
+// ---------- Formas de onda ----------
+// Datos del análisis: app://mezcladora/onda/<clave> = bytes [graves, medios, agudos] × 100 por segundo (0-255).
+// Franja de arriba: ventana que se desplaza con el cabezal fijo al centro (1 punto = 1 px → ~15 s visibles).
+// Barra del deck: la canción completa, comprimida al ancho.
+const ONDA_POR_SEG = 100;
+const COLORES_ONDA = {
+  A: { graves: '#1B6E82', medios: '#2EC4E6', agudos: '#D8F6FD' },
+  B: { graves: '#7A2E52', medios: '#F0609E', agudos: '#FDE2EE' },
+};
+
+async function cargarOnda(d, c) {
+  const carga = d.loadId;
+  d.onda = null;
+  dibujarResumen(d);
+  if (!c?.clave || c.analisis !== 'listo') return;
+  try {
+    const r = await fetch(`/onda/${c.clave}`);
+    if (!r.ok) return;
+    const datos = new Uint8Array(await r.arrayBuffer());
+    if (carga !== d.loadId) return;                // mientras bajaba se cargó otra canción
+    d.onda = { datos, n: Math.floor(datos.length / 3) };
+    dibujarResumen(d);
+  } catch {}
+}
+
+// Ajusta el lienzo a su tamaño en pantalla (en píxeles reales del monitor)
+function ajustarLienzo(cv) {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(r.width * dpr)), h = Math.max(1, Math.round(r.height * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; return true; }
+  return false;
+}
+
+// El archivo guarda decibeles (0-255 = -48..0 dB). Para dibujar se pasa a amplitud lineal: en dB las
+// canciones modernas (muy comprimidas) se ven como un bloque; en lineal se distinguen golpes y partes suaves.
+const ALTURA_ONDA = Float32Array.from({ length: 256 }, (_, v) => Math.pow(10, ((v / 255) * 48 - 48) / 20));
+
+// Dibuja barras simétricas por banda entre las columnas [x0, x1): valor(i, banda) da el nivel 0-255
+function trazarBandas(g, x0, x1, h, valor, colores, alfa) {
+  const mitad = h / 2;
+  g.globalAlpha = alfa;
+  for (const [banda, color] of [[0, colores.graves], [1, colores.medios], [2, colores.agudos]]) {
+    g.beginPath();
+    for (let x = x0; x < x1; x++) {
+      const v = valor(x, banda);
+      if (!v) continue;
+      const a = ALTURA_ONDA[v] * mitad;
+      g.rect(x, mitad - a, 1, a * 2);
+    }
+    g.fillStyle = color;
+    g.fill();
+  }
+  g.globalAlpha = 1;
+}
+
+// Barra del deck: la canción completa (se redibuja solo al cargar o al cambiar de tamaño)
+function dibujarResumen(d) {
+  const cv = d.ui.resumen;
+  ajustarLienzo(cv);
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, cv.width, cv.height);
+  if (!d.onda) return;
+  const { datos, n } = d.onda, w = cv.width, porCol = n / w;
+  // Por columna, el máximo de cada banda en su tramo de la canción
+  const max = new Uint8Array(w * 3);
+  for (let x = 0; x < w; x++) {
+    const i0 = Math.floor(x * porCol), i1 = Math.max(i0 + 1, Math.floor((x + 1) * porCol));
+    for (let i = i0; i < i1 && i < n; i++) for (let b = 0; b < 3; b++) if (datos[i * 3 + b] > max[x * 3 + b]) max[x * 3 + b] = datos[i * 3 + b];
+  }
+  trazarBandas(g, 0, w, cv.height, (x, b) => max[x * 3 + b], COLORES_ONDA[d.id], 1);
+}
+
+// Franja de arriba: se dibuja en cada cuadro
+function dibujarFranja(d) {
+  const cv = d.ui.franja;
+  if (!cv) return;
+  ajustarLienzo(cv);
+  const g = cv.getContext('2d'), w = cv.width, h = cv.height, dpr = window.devicePixelRatio || 1;
+  g.clearRect(0, 0, w, h);
+  d.ui.franjaMsg.textContent = !d.file ? '' : d.onda ? '' : 'Forma de onda: por analizar';
+  if (!d.onda) return;
+  const { datos, n } = d.onda, centro = Math.floor(w / 2);
+  const pps = ONDA_POR_SEG * dpr;                  // píxeles por segundo
+  const ahora = d.audio.currentTime * ONDA_POR_SEG; // índice del punto que suena
+  const valor = (x, b) => { const i = Math.round(ahora + (x - centro) / dpr); return i >= 0 && i < n ? datos[i * 3 + b] : 0; };
+  trazarBandas(g, 0, centro, h, valor, COLORES_ONDA[d.id], 0.4);  // lo que ya sonó, tenue
+  trazarBandas(g, centro, w, h, valor, COLORES_ONDA[d.id], 1);
+  // Rejilla de pulsos: tiempo (tenue) y compás de 4 (más marcado)
+  if (d.bpm && d.primerBeat != null) {
+    const periodo = 60 / d.bpm, t0 = d.audio.currentTime - centro / pps;
+    let k = Math.ceil((t0 - d.primerBeat) / periodo);
+    for (let t = d.primerBeat + k * periodo; t < t0 + w / pps; t += periodo, k++) {
+      const x = Math.round(centro + (t - d.audio.currentTime) * pps);
+      g.fillStyle = k % 4 === 0 ? 'rgba(233,236,241,.45)' : 'rgba(233,236,241,.14)';
+      g.fillRect(x, 0, Math.max(1, dpr), k % 4 === 0 ? h : h * 0.25);
+    }
+  }
+  // Marca de inicio
+  if (d.mark != null) {
+    const x = Math.round(centro + (d.mark - d.audio.currentTime) * pps);
+    if (x >= 0 && x < w) { g.fillStyle = '#F5B942'; g.fillRect(x - dpr, 0, 2 * dpr, h); }
+  }
+}
+
+// Al cambiar el tamaño de la ventana, la barra del deck se redibuja
+let esperaResumen;
+window.addEventListener('resize', () => { clearTimeout(esperaResumen); esperaResumen = setTimeout(() => Object.values(decks).forEach(dibujarResumen), 150); });
+
 // ---------- Stems en vivo ----------
 // Cada deck tiene un segundo reproductor (d.stemsEl) con stems.opus: 8 canales en un solo archivo, así los
 // stems nunca se desfasan entre sí. Canales: 0-1 voz · 2 bajo (mono) · 3 vacío · 4-5 batería · 6-7 melodía.
@@ -369,7 +477,7 @@ function deckHTML(id) {
   <div class="drop">Arrastra aquí una canción de la biblioteca o de una carpeta, o haz clic para elegir un archivo</div>
   <input type="file" accept="audio/*,video/*,.mkv,.mov" hidden>
   <div>
-    <div class="bar"><div class="fill"></div><div class="mark"></div><div class="head"></div></div>
+    <div class="bar"><canvas class="ovw"></canvas><div class="fill"></div><div class="mark"></div><div class="head"></div></div>
     <div class="times">
       <span class="mono cur">0:00</span>
       <span class="markinfo"></span>
@@ -411,7 +519,8 @@ function createDeck(id) {
   const fcol = $(`.fcol[data-deck="${id}"]`);
   const d = { id, el, audio, stemsEl, stemsUrl: null, file: null, key: null, url: null, mark: null, cue: false, vol: 1, loadId: 0, isVideo: false,
     ui: { fill: $('.fill', el), head: $('.bar .head', el), cur: $('.cur', el), rem: $('.rem', el), play: $('[data-act=play] span', el),
-      state: $('.dState', el), wave: $(`.waveRow[data-deck="${id}"] .wfill`), vu: $('.vufill', fcol) } };
+      state: $('.dState', el), franja: $(`.waveRow[data-deck="${id}"] .wcv`), franjaMsg: $(`.waveRow[data-deck="${id}"] .wmsg`),
+      resumen: $('.bar .ovw', el), vu: $('.vufill', fcol) } };
   decks[id] = d;
 
   const input = $('input[type=file]', el), drop = $('.drop', el);
@@ -503,6 +612,7 @@ function cargarEnDeck(d, m) {
   $('.sub', d.el).textContent = m.artista || '';
   d.el.classList.add('loaded');
   renderMark(d); updatePlayBtn(d); renderBadge(d); renderDeckState(d); renderStemsTag(d); renderBpmDeck(d);
+  cargarOnda(d, m.libId != null ? lib.canciones.find(x => x.id === m.libId) : null);
   return true;
 }
 function renderBadge(d) {
@@ -985,7 +1095,7 @@ function alAnalizar(a) {
   indexarBusqueda(c);
   const fila = $(`#libRows tr[data-id="${c.id}"]`);
   if (fila) { fila.cells[4].outerHTML = celdaBpm(c); fila.cells[5].outerHTML = celdaTono(c); }
-  Object.values(decks).forEach(d => { if (d.libId === c.id) renderBpmDeck(d); });
+  Object.values(decks).forEach(d => { if (d.libId === c.id) { renderBpmDeck(d); cargarOnda(d, c); } });
 }
 
 // ---------- Stems: estado por canción ----------
@@ -1404,7 +1514,8 @@ function render() {
   for (const d of Object.values(decks)) {
     const a = d.audio, dur = a.duration, ok = isFinite(dur) && dur > 0;
     const pct = `${ok ? (a.currentTime / dur) * 100 : 0}%`;
-    d.ui.fill.style.width = pct; d.ui.head.style.left = pct; d.ui.wave.style.width = pct;
+    d.ui.fill.style.width = pct; d.ui.head.style.left = pct;
+    dibujarFranja(d);
     d.ui.vu.style.height = `${nivel(d.analyser) * 100}%`;
     sincronizarStems(d);
     d.ui.cur.textContent = fmt(a.currentTime);
