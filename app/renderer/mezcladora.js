@@ -1058,6 +1058,7 @@ function renderBiblioteca() {
   renderNav();
   const total = lib.canciones.length, n = lib.vista.length;
   const enTodo = lib.q.trim() && lib.cat.startsWith('dir:') ? ' · en toda la biblioteca' : '';
+  $('#prepCarpeta').hidden = !(lib.cat.startsWith('dir:') && !lib.q.trim() && prep.disponible);
   $('#libCount').textContent = !total ? '' : n === total ? `${total} archivos` : `${n} de ${total}${enTodo}`;
   const tbody = $('#libRows');
   if (!n) {
@@ -1176,6 +1177,29 @@ async function prepararCancion(c, urgente = false) {
 async function cancelarPreparacion(c) {
   try { await window.mezcladora.preparador.cancelar(c.id); } catch { toast('No se pudo quitar de la cola'); }
 }
+// Toda la carpeta abierta (solo sus canciones, no las de sus subcarpetas), en el orden de la tabla
+const MB_POR_MIN = 2;          // stems.opus medido: ~8 MB por 4 min
+const TIEMPO_POR_DURACION = 0.15; // RTX 2050 con fp16: ~36 s por canción de 4 min
+async function prepararCarpeta() {
+  if (!lib.cat.startsWith('dir:')) return;
+  if (!prep.disponible) return toast('El preparador de stems no está instalado (falta preparador/.venv)');
+  const canciones = lib.canciones.filter(c => c._dir === lib.cat);
+  const pendientes = canciones.filter(c => !c.falta && (!c.stems || c.stems === 'error'));
+  const nombre = $('#libFolders .navItem.on .nm')?.textContent || 'esta carpeta';
+  if (!pendientes.length) {
+    return toast(canciones.length ? `Todas las canciones de ${nombre} ya tienen stems o están en la cola` : `${nombre} no tiene canciones sueltas`);
+  }
+  const min = pendientes.reduce((s, c) => s + (c.duracion || 240), 0) / 60;
+  const mb = Math.ceil(min * MB_POR_MIN), tarda = Math.max(1, Math.round(min * TIEMPO_POR_DURACION));
+  const yaListas = canciones.length - pendientes.length;
+  if (!confirm(`¿Preparar stems de ${pendientes.length} canciones de "${nombre}"?${yaListas ? ` (${yaListas} ya los tienen o están en la cola)` : ''}\n\n`
+    + `Ocupan unos ${mb} MB y tardan unos ${tarda} min en total.\nSe pausa sola mientras haya música sonando.`)) return;
+  try {
+    const n = await window.mezcladora.preparador.encolar(pendientes.map(c => c.id));
+    toast(`${n} canciones de ${nombre} en cola para stems`);
+  } catch { toast('No se pudo poner en la cola'); }
+}
+
 function prepararSeleccion(urgente = false) {
   const c = lib.vista[lib.sel];
   if (!c) return toast('No hay ninguna canción elegida');
@@ -1452,6 +1476,7 @@ async function cambiarCarpetaStems() {
 }
 
 $('#libreBtn').addEventListener('click', abrirEspacio);
+$('#prepCarpeta').addEventListener('click', prepararCarpeta);
 $('#espCerrar').addEventListener('click', () => { $('#espDlg').hidden = true; });
 $('#espDlg').addEventListener('mousedown', e => { if (e.target.id === 'espDlg') $('#espDlg').hidden = true; });
 $('#espRows').addEventListener('change', e => {
