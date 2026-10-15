@@ -97,13 +97,24 @@ def guardar_opus(audio: torch.Tensor, destino: Path) -> None:
 
 
 def separar_en(wav: torch.Tensor, dispositivo: str) -> torch.Tensor:
-    """Corre Demucs. Normaliza como lo hace la línea de comandos de Demucs."""
+    """Corre Demucs. Normaliza como lo hace la línea de comandos de Demucs.
+
+    En la GPU usa media precisión (fp16): 1.4× más rápido en la RTX 2050 y la diferencia con fp32 es
+    inaudible (51-64 dB por debajo de cada stem). Si fp16 diera valores inválidos, se repite en fp32.
+    """
     ref = wav.mean(0)
     media, desv = ref.mean(), ref.std() + 1e-8
     entrada = ((wav - media) / desv)[None]
-    with torch.no_grad():
-        salida = apply_model(modelo(), entrada, device=dispositivo, segment=SEGMENTO, split=True,
-                             overlap=0.25, shifts=1, progress=True)[0]
+
+    def correr(fp16: bool) -> torch.Tensor:
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16, enabled=fp16):
+            return apply_model(modelo(), entrada, device=dispositivo, segment=SEGMENTO, split=True,
+                               overlap=0.25, shifts=1, progress=True)[0].float()
+
+    salida = correr(dispositivo == "cuda")
+    if not torch.isfinite(salida).all():
+        avisar(etapa="repitiendo_fp32")
+        salida = correr(False)
     return salida * desv + media
 
 
