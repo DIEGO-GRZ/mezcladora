@@ -39,6 +39,8 @@ const Teclas = (() => {
     { id: 'fadeDur', nombre: 'Duración de transición' },
     ...['Mezcla larga', 'Corte', 'Filtro', 'Eco de salida', 'Loop y subida', 'Cambio de voz']
       .map((n, i) => ({ id: `estilo${i + 1}`, nombre: `Estilo: ${n}`, pend: 4 })),
+    { id: 'tempoUp', nombre: 'Subir velocidad (los dos decks)', repetible: true },
+    { id: 'tempoDown', nombre: 'Bajar velocidad (los dos decks)', repetible: true },
     { id: 'black', nombre: 'Video en negro' },
     { id: 'talkover', nombre: 'Bajar la música (mantener)', pend: 6 },
     { id: 'libUp', nombre: 'Biblioteca: subir', repetible: true },
@@ -69,6 +71,7 @@ const Teclas = (() => {
     xfLeft: k('ArrowLeft'), xfRight: k('ArrowRight'), xfLeftBig: k('ArrowLeft', true), xfRightBig: k('ArrowRight', true),
     estilo1: k('F1'), estilo2: k('F2'), estilo3: k('F3'), estilo4: k('F4'), estilo5: k('F5'), estilo6: k('F6'),
     libUp: k('ArrowUp'), libDown: k('ArrowDown'), loadA: k('Enter'), loadB: k('Enter', true),
+    tempoUp: k('ArrowUp', true), tempoDown: k('ArrowDown', true),
     config: k('F10'), prep: k('KeyN'), prepUrg: k('KeyN', true),
   };
 

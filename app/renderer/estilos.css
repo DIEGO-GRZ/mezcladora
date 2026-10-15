@@ -88,6 +88,14 @@ kbd+kbd{margin-left:3px}
 .tag:empty{display:none}
 .title{font-size:20px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:27px}
 .sub{font-size:14px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:19px}
+.dInfo{flex:1 1 auto}
+/* Velocidad: control deslizante ±16 % (doble clic = 0), porcentaje y keylock */
+.dTempo{flex:0 0 118px;display:flex;flex-direction:column;justify-content:center;gap:4px}
+.tempo{width:100%;margin:0;accent-color:var(--c)}
+.tempoRow{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.tempoVal{font-size:12px;color:var(--muted)}
+.tempoVal.cambiado{color:var(--warn)}
+.btn.mini.kl{min-height:22px;padding:0 6px;font-size:10px;letter-spacing:.04em}
 .dBpm{text-align:right;flex:0 0 auto}
 .bpm{font:500 30px/1 var(--mono);color:var(--c)}
 .bpm.na{color:var(--line2)}

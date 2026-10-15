@@ -394,7 +394,8 @@ correlador.onmessage = ({ data: { id, retraso, confianza } }) => {
 function medirDesfase(d) {
   if (d.stConfirmado >= 2 || !d.anO || d.stIntentos > 20) return;
   const ahora = performance.now();
-  if (ahora < (d.proxMedida || 0) || Math.abs(d.stemsEl.playbackRate - 1) > 0.002) return;
+  // Solo a velocidad normal: el desfase guardado por canción se mide sin estirar el tiempo
+  if (ahora < (d.proxMedida || 0) || d.tempo || Math.abs(d.stemsEl.playbackRate - 1) > 0.002) return;
   d.proxMedida = ahora + 1200;
   d.stIntentos++;
   const o = new Float32Array(MUESTRAS_DESFASE), s = new Float32Array(MUESTRAS_DESFASE);
@@ -435,7 +436,7 @@ function seguirOriginal(d, ev) {
 }
 function alinearStems(d) {
   d.stemsEl.currentTime = Math.max(0, d.audio.currentTime + (d.stOff || 0));
-  d.stemsEl.playbackRate = 1;
+  d.stemsEl.playbackRate = ritmo(d);
   d.desvio = 0;
   d.calmaHasta = performance.now() + 400;      // tras alinear, dejar que se asiente antes de medir
 }
@@ -449,7 +450,7 @@ function sincronizarStems(d) {
   const desvio = s.currentTime - (a.currentTime + (d.stOff || 0));
   d.desvio = (d.desvio ?? desvio) * 0.8 + desvio * 0.2; // suavizado: currentTime trae algo de ruido
   if (Math.abs(d.desvio) > 0.04) { alinearStems(d); return; }
-  const r = Math.abs(d.desvio) < 0.005 ? 1 : 1 - Math.max(-0.03, Math.min(0.03, d.desvio));
+  const r = ritmo(d) * (Math.abs(d.desvio) < 0.005 ? 1 : 1 - Math.max(-0.03, Math.min(0.03, d.desvio)));
   if (Math.abs(s.playbackRate - r) > 0.0005) s.playbackRate = r;
 }
 
@@ -468,6 +469,12 @@ function deckHTML(id) {
       <div class="dTags"><span class="dId">${id}</span><span class="dState"></span><span class="tag tipo"></span><span class="tag ok stemsTag"></span></div>
       <div class="title">Sin canción</div>
       <div class="sub"></div>
+    </div>
+    <div class="dTempo">
+      <input type="range" class="tempo" min="${-TEMPO_MAX * 1000}" max="${TEMPO_MAX * 1000}" step="1" value="0"
+        aria-label="Velocidad deck ${id}" title="Velocidad ±${TEMPO_MAX * 100} % · doble clic = 0 % · ${Teclas.etiqueta('tempoUp')} / ${Teclas.etiqueta('tempoDown')} mueve los dos decks">
+      <div class="tempoRow"><span class="mono tempoVal">0.0 %</span>
+        <button class="btn mini kl" data-act="keylock" title="Keylock: al cambiar la velocidad se conserva el tono"><span>KEY</span></button></div>
     </div>
     <div class="dBpm" title="BPM y tono llegan con el análisis (etapa 3)">
       <div class="bpm na">—</div>
@@ -552,6 +559,12 @@ function createDeck(id) {
     audio.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * audio.duration;
   });
   $('.vol', fcol).addEventListener('input', e => setVol(d, e.target.value / 100));
+  d.tempo = 0;
+  d.keylock = store.get(`cfg:keylock:${id}`, true);
+  d.ui.tempo = $('.tempo', el); d.ui.tempoVal = $('.tempoVal', el);
+  d.ui.tempo.addEventListener('input', e => setTempo(d, e.target.value / 1000));
+  d.ui.tempo.addEventListener('dblclick', () => setTempo(d, 0));
+  aplicarTempo(d);
   ['play', 'pause', 'ended'].forEach(ev => audio.addEventListener(ev, () => { updatePlayBtn(d); renderDeckState(d); avisarMusica(); revisarTonoAlAire(); }));
   audio.addEventListener('durationchange', () => renderMark(d));
   ['play', 'playing', 'pause', 'seeking', 'ended'].forEach(ev => audio.addEventListener(ev, () => seguirOriginal(d, ev)));
@@ -640,8 +653,47 @@ function deckAction(d, act) {
     case 'fwd': if (needTrack(d)) d.audio.currentTime = Math.min(d.audio.duration || 0, d.audio.currentTime + 5); break;
     case 'stemVoz': case 'stemMel': case 'stemBajo': case 'stemBat':
     case 'acapella': case 'instru': case 'kick': case 'hihat': accionStem(d, act); break;
+    case 'keylock':
+      d.keylock = !d.keylock;
+      store.set(`cfg:keylock:${d.id}`, d.keylock);
+      aplicarTempo(d);
+      break;
     default: avisoPendiente(`${d.id}.${act}`);
   }
+}
+
+// ---------- Velocidad (tempo) ----------
+// d.tempo = cambio relativo (-0.16 … +0.16). Se queda al cargar otra canción, como en VirtualDJ.
+// Keylock: el navegador estira el tiempo sin cambiar el tono (preservesPitch).
+// El original manda; los stems copian su velocidad y encima aplican su pequeña corrección de sincronía.
+const TEMPO_MAX = 0.16, TEMPO_PASO = 0.005;
+const ritmo = d => 1 + (d.tempo || 0);
+
+function setTempo(d, t) {
+  d.tempo = Math.round(Math.max(-TEMPO_MAX, Math.min(TEMPO_MAX, Number(t) || 0)) * 1000) / 1000;
+  aplicarTempo(d);
+}
+function moverTempoTodos(paso) {
+  const ds = Object.values(decks);
+  // Si uno ya está en el tope, los dos se quedan donde están (así no se desempatan)
+  if (ds.some(d => Math.abs(d.tempo + paso) > TEMPO_MAX + 1e-9)) return toast(`Velocidad al límite (±${TEMPO_MAX * 100} %)`);
+  ds.forEach(d => setTempo(d, d.tempo + paso));
+}
+function aplicarTempo(d) {
+  const r = ritmo(d), a = d.audio;
+  a.defaultPlaybackRate = r; // al cargar otra canción el navegador vuelve a este valor
+  a.playbackRate = r;
+  a.preservesPitch = d.keylock;
+  // Stems: sin cambio de velocidad las correcciones son mínimas y van sin estirar el tiempo (sin artefactos)
+  d.stemsEl.preservesPitch = d.keylock && d.tempo !== 0;
+  d.stemsEl.playbackRate = r; // sincronizarStems sigue corrigiendo alrededor de esta velocidad
+  d.ui.tempo.value = Math.round(d.tempo * 1000);
+  d.ui.tempoVal.textContent = `${d.tempo > 0 ? '+' : ''}${(d.tempo * 100).toFixed(1)} %`;
+  d.ui.tempoVal.classList.toggle('cambiado', d.tempo !== 0);
+  const kl = $('[data-act=keylock]', d.el);
+  kl.classList.toggle('on', d.keylock);
+  kl.title = `Keylock ${d.keylock ? 'encendido: se conserva el tono' : 'apagado: más rápido = más agudo'} (clic para cambiar)`;
+  if (d.libId != null) renderBpmDeck(d);
 }
 
 // Tecla de una función que todavía no existe: avisa en qué etapa llega, sin hacer nada más
@@ -1128,14 +1180,15 @@ function renderBpmDeck(d) {
   const c = d.libId != null ? lib.canciones.find(x => x.id === d.libId) : null;
   d.bpm = c?.bpm || null; d.camelot = c?.camelot || null; d.tono = c?.tono || null; d.primerBeat = c?.primer_beat ?? null;
   const b = $('.bpm', d.el), k = $('.keyTag', d.el);
-  b.textContent = d.bpm ? d.bpm.toFixed(1) : '—';
+  const real = d.bpm ? d.bpm * ritmo(d) : null; // BPM que suena, con la velocidad del deck
+  b.textContent = real ? real.toFixed(1) : '—';
   b.classList.toggle('na', !d.bpm);
   const otro = Object.values(decks).find(x => x !== d && isOnAir(x) && x.camelot);
   const ok = !!(d.camelot && otro && camelotCompatible(d.camelot, otro.camelot));
   k.textContent = d.camelot ? `${textoTono(c)}${ok ? ' ✓' : ''}` : '—';
   k.classList.toggle('compat', ok);
   k.title = d.camelot ? (ok ? `Compatible con el deck ${otro.id}` : 'Tono en notación Camelot') : 'Por analizar';
-  $('.dBpm', d.el).title = d.bpm ? `${d.bpm.toFixed(2)} BPM` : 'BPM y tono: por analizar';
+  $('.dBpm', d.el).title = d.bpm ? `${real.toFixed(2)} BPM${d.tempo ? ` (original ${d.bpm.toFixed(2)})` : ''}` : 'BPM y tono: por analizar';
 }
 function alAnalizar(a) {
   const c = lib.canciones.find(x => x.id === a.id);
@@ -1543,6 +1596,8 @@ document.addEventListener('keydown', e => {
     case 'xfRightBig': setXf(state.xf + 0.2, true); break;
     case 'fadeDur': cycleFade(); break;
     case 'black': toggleBlackout(); break;
+    case 'tempoUp': moverTempoTodos(TEMPO_PASO); break;
+    case 'tempoDown': moverTempoTodos(-TEMPO_PASO); break;
     case 'libUp': moverSeleccion(-1); break;
     case 'libDown': moverSeleccion(1); break;
     case 'loadA': cargarSeleccion('A'); break;
@@ -1608,8 +1663,9 @@ function render() {
     d.ui.vu.style.height = `${nivel(d.analyser) * 100}%`;
     sincronizarStems(d);
     d.ui.cur.textContent = fmt(a.currentTime);
-    d.ui.rem.textContent = '-' + fmt(ok ? dur - a.currentTime : 0);
-    d.el.classList.toggle('ending', ok && isOnAir(d) && dur - a.currentTime < 30);
+    const resta = ok ? (dur - a.currentTime) / ritmo(d) : 0; // tiempo real que falta, con la velocidad actual
+    d.ui.rem.textContent = '-' + fmt(resta);
+    d.el.classList.toggle('ending', ok && isOnAir(d) && resta < 30);
   }
   pintarMaestro(nivel(masterAnalyser));
   requestAnimationFrame(render);

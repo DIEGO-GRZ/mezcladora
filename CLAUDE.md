@@ -102,7 +102,7 @@ Globales iguales en las dos distribuciones (ver abajo), más F10 = configuració
 | Acapella / Instrumental / Kick / HiHat | Shift + Z / X / C / V | Shift + M / , / . / - |
 | Hot cues 1-4 (Shift = guardar) | 1 2 3 4 | 7 8 9 0 |
 
-Globales: N = preparar stems, Shift+N = preparar urgente (aunque haya música), Espacio = transición, Shift+Espacio = corte, ← → = crossfader (Shift = paso grande), T = duración de transición (4/8/16/32 s), F1-F6 = estilo de transición (mezcla larga, corte, filtro, eco de salida, loop y subida, cambio de voz), B = video en negro, mantener `<` = bajar la música (talkover manual), Esc = pánico, ↑ ↓ = moverse en la biblioteca, Enter = cargar en A, Shift+Enter = cargar en B.
+Globales: Shift+↑ / Shift+↓ = velocidad de los dos decks ±0.5 %, N = preparar stems, Shift+N = preparar urgente (aunque haya música), Espacio = transición, Shift+Espacio = corte, ← → = crossfader (Shift = paso grande), T = duración de transición (4/8/16/32 s), F1-F6 = estilo de transición (mezcla larga, corte, filtro, eco de salida, loop y subida, cambio de voz), B = video en negro, mantener `<` = bajar la música (talkover manual), Esc = pánico, ↑ ↓ = moverse en la biblioteca, Enter = cargar en A, Shift+Enter = cargar en B.
 
 ## Arquitectura objetivo
 
@@ -133,6 +133,7 @@ mezcladora-personal/
   - Demucs `htdemucs` (4 stems: voz, batería, bajo, otros) con `--segment 7` para caber en 4 GB de VRAM. El repo original está archivado desde enero 2025: fijar versión.
   - Opción de alta calidad para voz/instrumental: BS-RoFormer vía `audio-separator` (MIT, dar crédito a UVR).
   - Respaldo en CPU si falla CUDA (≈1.5× la duración de la canción).
+- **Velocidad (hecho):** control deslizante por deck en la cabecera, ±16 % (doble clic = 0 %), botón KEY (keylock con `preservesPitch`, encendido por defecto, se recuerda por deck). Shift+↑/↓ mueve los dos decks a la vez (si uno llega al tope no se mueve ninguno, para no desempatarlos). La velocidad se queda al cargar otra canción (`defaultPlaybackRate`). El BPM mostrado es el real (BPM × velocidad); `d.bpm` sigue siendo el original (rejilla de pulsos). Tiempo restante y aviso de 30 s en segundos reales. Los stems corrigen su sincronía alrededor de la velocidad del deck; el desfase solo se mide a 0 %. Pendiente: con KEY apagado el tono cambia y el Camelot mostrado no lo refleja.
 - **Stems en vivo (hecho):** un solo `stems.opus` de 8 canales (7.1) por canción → un solo decodificador, los stems nunca se desfasan entre sí. Canales: 0-1 voz · 2 bajo (mono) · 3 vacío (el LFE, Opus lo recorta a graves) · 4-5 batería · 6-7 melodía. En el deck, un `<audio>` aparte con los stems sigue al original (`<video>`): se alinea en cada `playing`/salto y corrige desvíos con ±3 % de velocidad. Un `<video>` con imagen entrega su audio ~1 cuadro tarde respecto a su `currentTime`: el desfase real se mide mientras suena (correlación cruzada por FFT en `app/renderer/correlacion.js`, un Web Worker) y se guarda por canción (`stoff:<clave>`). Mientras no se toque ningún stem suena el original. Kick (<120 Hz) y HiHat (>6 kHz) salen de la batería con filtros Linkwitz-Riley de 4.º orden. Acapella/Instrumental son modos que al quitarse regresan al estado anterior.
 
 ## Plan por etapas
