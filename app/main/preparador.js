@@ -1,8 +1,11 @@
 'use strict';
 // Administra el preparador (preparador/servicio.py) como proceso hijo: separa stems (cola que elige el
 // usuario, va primero) y analiza la biblioteca (BPM, tono, forma de onda; automático, va después).
-// Regla: la mezcladora nunca espera a la IA. Todo aquí es en segundo plano y se pausa mientras suena música.
+// Regla: la mezcladora nunca espera a la IA. Todo aquí es en segundo plano y se pausa mientras suena música,
+// salvo lo que el usuario pide como urgente (Shift+N): eso se prepara aunque haya música, con Python en
+// prioridad baja para que la mezcladora siempre gane el procesador.
 const { spawn } = require('node:child_process');
+const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
 const biblioteca = require('./biblioteca');
@@ -12,7 +15,7 @@ const APAGAR_TRAS_MS = 2 * 60 * 1000; // sin trabajo por 2 min → se cierra Pyt
 let cfg = null;            // { carpetaPreparador, carpetaStems, carpetaAnalisis, avisar(canal, datos) }
 let proc = null;
 let listo = false;         // Python terminó de cargar torch/demucs
-let actual = null;         // { id, tipo: 'separar' | 'analizar', titulo, pct, etapa }
+let actual = null;         // { id, tipo: 'separar' | 'analizar', titulo, pct, etapa, urgente }
 let musica = false;        // hay algún deck sonando
 let pausado = false;
 let temporizadorApagado = null;
@@ -59,6 +62,7 @@ function asegurarProceso() {
   buffer = '';
   proc = spawn(python(), ['-u', 'servicio.py'], { cwd: cfg.carpetaPreparador, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
   const este = proc;
+  try { os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch (err) { console.error('Preparador (prioridad):', err); }
   proc.stdout.setEncoding('utf8');
   proc.stdout.on('data', d => {
     buffer += d;
@@ -98,12 +102,17 @@ function enviar(orden) {
   if (proc && proc.stdin.writable) proc.stdin.write(JSON.stringify(orden) + '\n');
 }
 
+// Python se pausa entre bloques mientras suena música, salvo si lo que prepara es urgente
+function sincronizarPausa() {
+  if (proc && listo) enviar({ cmd: musica && !actual?.urgente ? 'pausar' : 'reanudar' });
+}
+
 function alEvento(e) {
   switch (e.ev) {
     case 'listo':
       listo = true;
-      if (musica) { enviar({ cmd: 'pausar' }); }
       bombear();
+      sincronizarPausa();
       break;
     case 'progreso':
       if (actual && actual.id === e.id) { actual.pct = e.pct; actual.etapa = e.etapa; }
@@ -153,13 +162,24 @@ function alEvento(e) {
   avisarEstado();
 }
 
-// Manda el siguiente trabajo si no hay nada en curso y no suena música. Primero los stems (los pidió el
-// usuario), después el análisis automático de la biblioteca.
+// Manda el siguiente trabajo si no hay nada en curso y no suena música (lo urgente sí arranca con música).
+// Primero los stems (los pidió el usuario; los urgentes adelante), después el análisis de la biblioteca.
 function bombear() {
   clearTimeout(temporizadorApagado);
-  if (!cfg || actual) return;
+  if (!cfg) return;
   let siguiente = null, analizar = null;
   try { siguiente = biblioteca.siguienteEnCola(); if (!siguiente) analizar = biblioteca.siguienteAnalisis(); } catch (err) { console.error(err); }
+  if (actual) {
+    // Con música, una canción normal a medias (en pausa) cede su lugar a una urgente: vuelve a la cola
+    // y se retoma desde el principio cuando se pueda. Un análisis no se interrumpe (tarda segundos).
+    if (musica && siguiente?.urgente && actual.tipo === 'separar' && !actual.urgente && !actual.cediendo) {
+      actual.cediendo = true;
+      try { biblioteca.marcarStems(actual.id, 'cola'); } catch {}
+      avisarCancion(actual.id, 'cola');
+      enviar({ cmd: 'cancelar', id: actual.id });
+    }
+    return;
+  }
   if (!siguiente && !analizar) {
     // Nada que hacer: apagar Python al rato para liberar memoria
     if (proc) temporizadorApagado = setTimeout(detener, APAGAR_TRAS_MS);
@@ -168,7 +188,8 @@ function bombear() {
   }
   if (!disponible()) return avisarEstado();
   if (!proc) { asegurarProceso(); return; } // al terminar de cargar, 'listo' vuelve a llamar aquí
-  if (!listo || musica) return avisarEstado(); // con música sonando no se empieza nada nuevo
+  if (!listo) return avisarEstado();
+  if (musica && !siguiente?.urgente) return avisarEstado(); // con música sonando no se empieza nada normal
 
   if (analizar) {
     const clave = biblioteca.claveStems(analizar.nombre, analizar.tamano);
@@ -181,9 +202,10 @@ function bombear() {
     return avisarEstado();
   }
 
-  actual = { id: siguiente.id, tipo: 'separar', titulo: siguiente.titulo || siguiente.nombre, pct: 0, etapa: 'leyendo' };
+  actual = { id: siguiente.id, tipo: 'separar', titulo: siguiente.titulo || siguiente.nombre, pct: 0, etapa: 'leyendo', urgente: siguiente.urgente };
   biblioteca.marcarStems(siguiente.id, 'preparando');
   avisarCancion(siguiente.id, 'preparando');
+  sincronizarPausa(); // antes de la orden: una urgente con música debe correr sin pausa
   enviar({
     cmd: 'separar', id: siguiente.id, ruta: siguiente.ruta,
     salida: path.join(cfg.carpetaStems, biblioteca.claveStems(siguiente.nombre, siguiente.tamano)),
@@ -191,8 +213,8 @@ function bombear() {
   avisarEstado();
 }
 
-function encolar(ids) {
-  const n = biblioteca.encolarStems((ids || []).map(Number).filter(Number.isFinite));
+function encolar(ids, urgente = false) {
+  const n = biblioteca.encolarStems((ids || []).map(Number).filter(Number.isFinite), !!urgente);
   for (const id of ids) {
     const c = biblioteca.cancionStems(id);
     if (c?.stems === 'cola') avisarCancion(c.id, 'cola');
@@ -225,8 +247,8 @@ function alCambiarMusica(sonando) {
   sonando = !!sonando;
   if (sonando === musica) return;
   musica = sonando;
-  if (proc && listo) enviar({ cmd: musica ? 'pausar' : 'reanudar' });
-  if (!musica) bombear();
+  sincronizarPausa();
+  bombear();
   avisarEstado();
 }
 

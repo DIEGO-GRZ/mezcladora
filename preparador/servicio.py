@@ -180,6 +180,7 @@ def main() -> None:
             evento(ev="error", id=id_, tipo="separar", mensaje=str(err)[:500])
         finally:
             actual = None
+            cancelados.discard(id_)  # una cancelación que llegó tarde (ya guardando) no debe afectar la próxima vez
             try:
                 import torch
                 if torch.cuda.is_available():

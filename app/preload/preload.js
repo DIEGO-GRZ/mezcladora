@@ -22,9 +22,10 @@ contextBridge.exposeInMainWorld('mezcladora', {
     editarNombre: (id, datos) => ipcRenderer.invoke('biblioteca:editarNombre', id, datos),
   },
   preparador: {
-    // { disponible, activo, cargando, pausado, musica, actual: { id, titulo, pct, etapa }, enCola }
+    // { disponible, activo, cargando, pausado, musica, actual: { id, titulo, pct, etapa, urgente }, enCola }
     estado: () => ipcRenderer.invoke('preparador:estado'),
-    encolar: ids => ipcRenderer.invoke('preparador:encolar', ids),
+    // urgente = se prepara primero y aunque haya música sonando
+    encolar: (ids, urgente = false) => ipcRenderer.invoke('preparador:encolar', ids, !!urgente),
     cancelar: id => ipcRenderer.invoke('preparador:cancelar', id),
     // Avisar si hay música sonando (el preparador se pausa)
     musica: sonando => ipcRenderer.send('preparador:musica', !!sonando),

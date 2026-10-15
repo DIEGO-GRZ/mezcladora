@@ -115,7 +115,7 @@ La mezcladora funciona igual cargando canciones por arrastre.`);
     avisar: (canal, datos) => { if (win && !win.isDestroyed()) win.webContents.send(canal, datos); },
   });
   ipcMain.handle('preparador:estado', () => preparador.estado());
-  ipcMain.handle('preparador:encolar', (_e, ids) => conBiblioteca(() => preparador.encolar(Array.isArray(ids) ? ids : [ids]), 0));
+  ipcMain.handle('preparador:encolar', (_e, ids, urgente) => conBiblioteca(() => preparador.encolar(Array.isArray(ids) ? ids : [ids], urgente === true), 0));
   ipcMain.handle('preparador:cancelar', (_e, id) => conBiblioteca(() => preparador.cancelar(id), false));
   ipcMain.on('preparador:musica', (_e, sonando) => preparador.alCambiarMusica(sonando));
 

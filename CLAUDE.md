@@ -102,7 +102,7 @@ Globales iguales en las dos distribuciones (ver abajo), más F10 = configuració
 | Acapella / Instrumental / Kick / HiHat | Shift + Z / X / C / V | Shift + M / , / . / - |
 | Hot cues 1-4 (Shift = guardar) | 1 2 3 4 | 7 8 9 0 |
 
-Globales: Espacio = transición, Shift+Espacio = corte, ← → = crossfader (Shift = paso grande), T = duración de transición (4/8/16/32 s), F1-F6 = estilo de transición (mezcla larga, corte, filtro, eco de salida, loop y subida, cambio de voz), B = video en negro, mantener `<` = bajar la música (talkover manual), Esc = pánico, ↑ ↓ = moverse en la biblioteca, Enter = cargar en A, Shift+Enter = cargar en B.
+Globales: N = preparar stems, Shift+N = preparar urgente (aunque haya música), Espacio = transición, Shift+Espacio = corte, ← → = crossfader (Shift = paso grande), T = duración de transición (4/8/16/32 s), F1-F6 = estilo de transición (mezcla larga, corte, filtro, eco de salida, loop y subida, cambio de voz), B = video en negro, mantener `<` = bajar la música (talkover manual), Esc = pánico, ↑ ↓ = moverse en la biblioteca, Enter = cargar en A, Shift+Enter = cargar en B.
 
 ## Arquitectura objetivo
 
@@ -126,10 +126,10 @@ mezcladora-personal/
 - **Electron:** `contextIsolation: true`, `nodeIntegration: false`, todo acceso a disco por IPC desde el preload. Servir archivos locales con un protocolo propio (`protocol.handle`) que soporte peticiones por rangos para poder adelantar en videos largos.
 - **Segunda pantalla:** usar el módulo `screen` de Electron para abrir la ventana de video en pantalla completa en la pantalla externa y moverla sola si se conecta o desconecta.
 - **Biblioteca:** SQLite (canciones, marcas, cues, BPM, tono, resolución del video, estado de stems). Migrar las marcas guardadas en `localStorage` del prototipo si es posible.
-- **Preparador (decidido: proceso hijo, no FastAPI):** Electron arranca `preparador/servicio.py` solo cuando hay algo en la cola y lo apaga tras 2 min sin trabajo. Se hablan por stdin/stdout (sin puertos; si la mezcladora se cae, Python termina al cerrarse su entrada). Una canción a la vez; mientras suena música no empieza nada nuevo y lo que está en curso se pausa entre bloques de Demucs. La cola y el estado (`stems`: cola/preparando/listo/error) viven en SQLite. Stems en `datos/stems/<sha1(nombre|tamaño)[:16]>/`.
+- **Preparador (decidido: proceso hijo, no FastAPI):** Electron arranca `preparador/servicio.py` solo cuando hay algo en la cola y lo apaga tras 2 min sin trabajo. Se hablan por stdin/stdout (sin puertos; si la mezcladora se cae, Python termina al cerrarse su entrada). Una canción a la vez; mientras suena música no empieza nada nuevo y lo que está en curso se pausa entre bloques de Demucs. **Excepción: urgente (Shift+N)**: va al frente de la cola y se prepara aunque haya música (una normal a medias le cede el lugar y vuelve a la cola). Python corre con prioridad baja (`os.setPriority`). La cola y el estado (`stems`: cola/preparando/listo/error) viven en SQLite. Stems en `datos/stems/<sha1(nombre|tamaño)[:16]>/`.
   - **Análisis (etapa 3):** `preparador/analisis.py` (librosa, sin GPU): BPM con ajuste fino por peine de armónicas 1-4 sobre la curva de golpes (coincide con VirtualDJ ±0.25 en 7 de 8 pruebas; el reggaetón 3+3+2 puede engañarlo), primer pulso, tono Krumhansl → Camelot, forma de onda (100/s, 3 bandas, `datos/analisis/<clave>.onda`) e inicio de voz (solo con stems). Se analiza toda la biblioteca sola, después de la cola de stems.
   - **Ojo Windows:** en `servicio.py` el hilo lector NO debe quedarse bloqueado leyendo la tubería (con un hilo bloqueado en ReadFile, cargar cualquier DLL nueva —numpy, torch— se congela). Por eso se usa PeekNamedPipe + os.read, y sys.stdin se reemplaza por uno vacío.
-  - Entorno: Python 3.11, PyTorch 2.5.1 + CUDA 12.4, Demucs 4.0.1, ffmpeg de `imageio-ffmpeg` (versiones exactas en `preparador/requirements.txt`). En la RTX 2050: ~1/6 de la duración de la canción, ~550 MB de VRAM, ~3 MB por stem.
+  - Entorno: Python 3.11, PyTorch 2.5.1 + CUDA 12.4, Demucs 4.0.1, ffmpeg de `imageio-ffmpeg` (versiones exactas en `preparador/requirements.txt`). En la GPU se separa en media precisión (fp16, autocast): 1.4× más rápido que fp32 y la diferencia es inaudible (51-64 dB); si da valores inválidos se repite en fp32. En la RTX 2050: una canción de 4 min ≈ 36 s en total (22 s separar, ~12 s guardar el Opus), ~620 MB de VRAM, ~2 MB por stem.
   - Demucs `htdemucs` (4 stems: voz, batería, bajo, otros) con `--segment 7` para caber en 4 GB de VRAM. El repo original está archivado desde enero 2025: fijar versión.
   - Opción de alta calidad para voz/instrumental: BS-RoFormer vía `audio-separator` (MIT, dar crédito a UVR).
   - Respaldo en CPU si falla CUDA (≈1.5× la duración de la canción).
@@ -149,6 +149,8 @@ mezcladora-personal/
 
 ## Pendientes (anotados para no olvidarlos)
 
+- **Árbol de carpetas en la biblioteca** (siguiente paso): navegar las carpetas tal como están en disco; la búsqueda siempre busca en toda la biblioteca, sin importar la carpeta abierta.
+- **Guardar el Opus tarda 10-14 s** por canción: se puede recortar (nivel de compresión), cuidando la calidad.
 - **Teclas para "Agregar carpeta", "Actualizar biblioteca" y cambiar de categoría** → pendiente decidir (por ahora solo mouse).
 - **Marcas de inicio en SQLite** (hoy están en `localStorage` del renderer, clave `mark:nombre|tamaño`) → en la etapa 4, junto con hot cues y marca de salida. Migrar las existentes de `localStorage` a la base.
 - **Importar marcas del prototipo** (están en el `localStorage` de Chrome, origen localhost) → al final, solo si hacen falta: exportarlas desde Chrome a un archivo e importarlo.

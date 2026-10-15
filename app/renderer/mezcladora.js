@@ -1111,23 +1111,26 @@ function celdaStems(c) {
   }
 }
 
-async function prepararCancion(c) {
+// urgente = va primero y se prepara aunque haya música (una canción que ya estaba en la cola sube al frente)
+async function prepararCancion(c, urgente = false) {
   if (!c || c.falta) return;
   if (c.stems === 'listo') return toast('Esa canción ya tiene stems');
-  if (c.stems === 'cola' || c.stems === 'preparando') return toast('Esa canción ya está en la cola');
+  if (c.stems === 'preparando') return toast('Esa canción ya se está preparando');
+  if (c.stems === 'cola' && !urgente) return toast(`Esa canción ya está en la cola (${Teclas.etiqueta('prepUrg')} la adelanta)`);
   if (!prep.disponible) return toast('El preparador de stems no está instalado (falta preparador/.venv)');
   try {
-    const n = await window.mezcladora.preparador.encolar([c.id]);
-    if (n) toast(`En cola para stems: ${tituloDe(c)}`);
+    const n = await window.mezcladora.preparador.encolar([c.id], urgente);
+    if (n) toast(urgente ? `Urgente: preparando stems de ${tituloDe(c)}` : `En cola para stems: ${tituloDe(c)}`);
+    else if (urgente && c.stems === 'cola') toast('Esa canción ya es urgente');
   } catch { toast('No se pudo poner en la cola'); }
 }
 async function cancelarPreparacion(c) {
   try { await window.mezcladora.preparador.cancelar(c.id); } catch { toast('No se pudo quitar de la cola'); }
 }
-function prepararSeleccion() {
+function prepararSeleccion(urgente = false) {
   const c = lib.vista[lib.sel];
   if (!c) return toast('No hay ninguna canción elegida');
-  prepararCancion(c);
+  prepararCancion(c, urgente);
 }
 
 // Estado general del preparador → panel de la derecha
@@ -1143,9 +1146,12 @@ function mostrarPreparador(e) {
   $('#prepFill').style.width = a && !analizando ? `${a.pct || 0}%` : '0%';
   panel.classList.toggle('analizando', !!analizando);
   $('#prepInfo').textContent = !a ? '' : analizando ? 'BPM, tono y forma de onda · procesador' : `${a.pct || 0}% · ${a.etapa === 'leyendo' ? 'leyendo' : 'GPU'}`;
-  const enPausa = prep.musica && (a || prep.enCola || prep.porAnalizar);
+  const urgente = a?.urgente && prep.musica;
+  const enPausa = !urgente && prep.musica && (a || prep.enCola || prep.porAnalizar);
   panel.classList.toggle('pausa', !!enPausa);
-  $('#prepNota').textContent = enPausa ? 'En pausa: hay música sonando. Sigue sola al detenerla.' : 'Se pausa sola mientras haya música sonando.';
+  $('#prepNota').textContent = urgente ? 'Urgente: se prepara aunque haya música.'
+    : enPausa ? `En pausa: hay música sonando. Sigue sola al detenerla (${Teclas.etiqueta('prepUrg')} = urgente).`
+    : 'Se pausa sola mientras haya música sonando.';
   // Porcentaje en la fila de la canción que se prepara (sin redibujar toda la tabla)
   if (a && a.tipo === 'separar') {
     const celda = $(`#libRows tr[data-id="${a.id}"] .tStems button`);
@@ -1461,6 +1467,7 @@ document.addEventListener('keydown', e => {
     case 'loadB': cargarSeleccion('B'); break;
     case 'config': abrirConfig(); break;
     case 'prep': prepararSeleccion(); break;
+    case 'prepUrg': prepararSeleccion(true); break;
   }
 });
 

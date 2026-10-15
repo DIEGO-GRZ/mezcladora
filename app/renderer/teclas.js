@@ -47,6 +47,7 @@ const Teclas = (() => {
     { id: 'loadB', nombre: 'Cargar en deck B' },
     { id: 'config', nombre: 'Abrir configuración' },
     { id: 'prep', nombre: 'Preparar stems de la canción elegida' },
+    { id: 'prepUrg', nombre: 'Preparar stems ya (urgente, aunque haya música)' },
   ];
 
   // Lista completa: 'A.play', 'B.play', ..., 'trans', ...
@@ -68,7 +69,7 @@ const Teclas = (() => {
     xfLeft: k('ArrowLeft'), xfRight: k('ArrowRight'), xfLeftBig: k('ArrowLeft', true), xfRightBig: k('ArrowRight', true),
     estilo1: k('F1'), estilo2: k('F2'), estilo3: k('F3'), estilo4: k('F4'), estilo5: k('F5'), estilo6: k('F6'),
     libUp: k('ArrowUp'), libDown: k('ArrowDown'), loadA: k('Enter'), loadB: k('Enter', true),
-    config: k('F10'), prep: k('KeyN'),
+    config: k('F10'), prep: k('KeyN'), prepUrg: k('KeyN', true),
   };
 
   // Distribución del diseño (CLAUDE.md): deck A con la mano izquierda, deck B con la derecha
@@ -186,7 +187,7 @@ const Teclas = (() => {
   const PARES = {
     mark: 'clearMark', stemVoz: 'acapella', stemMel: 'instru', stemBajo: 'kick', stemBat: 'hihat',
     cue1: 'saveCue1', cue2: 'saveCue2', cue3: 'saveCue3', cue4: 'saveCue4',
-    trans: 'cut', xfLeft: 'xfLeftBig', xfRight: 'xfRightBig', loadA: 'loadB',
+    trans: 'cut', xfLeft: 'xfLeftBig', xfRight: 'xfRightBig', loadA: 'loadB', prep: 'prepUrg',
   };
   const ES_PAREJA = new Set(Object.values(PARES));
   const parDe = clave => {

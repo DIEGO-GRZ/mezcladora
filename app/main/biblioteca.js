@@ -214,25 +214,31 @@ function claveStems(nombre, tamano) {
 }
 const ARCHIVO_STEMS = 'stems.opus'; // 8 canales: ver preparador/separar.py
 
-function encolarStems(ids) {
+// Urgente: stems_orden negativo → va antes que toda la cola normal (entre urgentes, en orden de llegada)
+// y se prepara aunque haya música. Una canción que ya estaba en la cola normal sube al frente.
+const BASE_URGENTE = -1e13;
+function encolarStems(ids, urgente = false) {
   const poner = db.prepare(`UPDATE canciones SET stems = 'cola', stems_info = NULL, stems_orden = ?
-                            WHERE id = ? AND falta = 0 AND (stems IS NULL OR stems = 'error')`);
+                            WHERE id = ? AND falta = 0
+                              AND (stems IS NULL OR stems = 'error' OR (? AND stems = 'cola' AND stems_orden >= 0))`);
   let n = 0;
   db.exec('BEGIN');
   try {
-    ids.forEach((id, i) => { n += Number(poner.run(Date.now() + i, Number(id)).changes); });
+    const base = urgente ? Date.now() + BASE_URGENTE : Date.now();
+    ids.forEach((id, i) => { n += Number(poner.run(base + i, Number(id), urgente ? 1 : 0).changes); });
     db.exec('COMMIT');
   } catch (err) { db.exec('ROLLBACK'); throw err; }
   return n;
 }
 
 function siguienteEnCola() {
-  return db.prepare(`SELECT id, ruta, nombre, tamano, titulo FROM canciones
-                     WHERE stems = 'cola' AND falta = 0 ORDER BY stems_orden LIMIT 1`).get() || null;
+  const c = db.prepare(`SELECT id, ruta, nombre, tamano, titulo, stems_orden FROM canciones
+                        WHERE stems = 'cola' AND falta = 0 ORDER BY stems_orden LIMIT 1`).get();
+  return c ? { ...c, urgente: c.stems_orden < 0 } : null;
 }
 
 function contarCola() {
-  return db.prepare("SELECT COUNT(*) AS n FROM canciones WHERE stems = 'cola'").get().n;
+  return db.prepare("SELECT COUNT(*) AS n FROM canciones WHERE stems = 'cola' AND falta = 0").get().n;
 }
 
 function marcarStems(id, estado, info = null) {
