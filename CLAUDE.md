@@ -53,7 +53,7 @@ Se arranca con `npm start`. Lo que ya existe en `app/`:
 - **Páginas servidas con `app://mezcladora/...`** (`protocol.handle` en `app/main/main.js`), solo archivos dentro de `app/`. Las canciones de la biblioteca se sirven en `app://mezcladora/medio/<id>` con peticiones por rangos; solo se sirven rutas que están en la biblioteca. Mismo origen para todo, así Web Audio y `captureStream()` funcionan sin CORS.
 - **Mezcladora** (`app/renderer/`): el prototipo separado en `index.html`, `estilos.css` y `mezcladora.js`, con su misma lógica. CSP estricto, sin scripts en línea.
 - **Ventana de video** (`app/video/`): la abre la mezcladora con `window.open` (comparten proceso y recibe la imagen con `captureStream()`). El proceso principal la pone a pantalla completa en la pantalla donde no está la mezcladora, la oculta si no hay segunda pantalla y la mueve al conectar/desconectar. No es enfocable, no se puede cerrar y no sale en la barra de tareas.
-- **Biblioteca** (`app/main/biblioteca.js`): SQLite con `node:sqlite` (integrado, sin módulos nativos) en `datos/biblioteca.sqlite`. Esquema versionado con `PRAGMA user_version` (copia `biblioteca.antes-vN.sqlite` antes de migrar). Título y artista se separan del nombre del archivo (`app/main/nombres.js`) y se pueden corregir a mano (`nombre_manual = 1`, el rescaneo no los pisa). Escaneo asíncrono al abrir y con el botón Actualizar; lo que falta se marca como "no encontrado" sin borrarse.
+- **Biblioteca** (`app/main/biblioteca.js`): SQLite con `node:sqlite` (integrado, sin módulos nativos) en `datos/biblioteca.sqlite`. Esquema versionado con `PRAGMA user_version` (copia `biblioteca.antes-vN.sqlite` antes de migrar). Título y artista se separan del nombre del archivo (`app/main/nombres.js`) y se pueden corregir a mano (`nombre_manual = 1`, el rescaneo no los pisa). Escaneo asíncrono al abrir y con el botón Actualizar; lo que falta se marca como "no encontrado" sin borrarse. Panel de carpetas en árbol (subcarpetas tal como están en disco): una carpeta muestra solo sus canciones sueltas, como el Explorador; la búsqueda siempre busca en toda la biblioteca y al borrarla se vuelve a la carpeta abierta.
 - **Protecciones:** una sola instancia, sin menú (evita Ctrl+R), aviso al cerrar con música sonando, recarga si la página se cae, sin throttling en segundo plano.
 
 ## Diseño de la interfaz (referencia obligatoria)
@@ -149,7 +149,6 @@ mezcladora-personal/
 
 ## Pendientes (anotados para no olvidarlos)
 
-- **Árbol de carpetas en la biblioteca** (siguiente paso): navegar las carpetas tal como están en disco; la búsqueda siempre busca en toda la biblioteca, sin importar la carpeta abierta.
 - **Guardar el Opus tarda 10-14 s** por canción: se puede recortar (nivel de compresión), cuidando la calidad.
 - **Teclas para "Agregar carpeta", "Actualizar biblioteca" y cambiar de categoría** → pendiente decidir (por ahora solo mouse).
 - **Marcas de inicio en SQLite** (hoy están en `localStorage` del renderer, clave `mark:nombre|tamaño`) → en la etapa 4, junto con hot cues y marca de salida. Migrar las existentes de `localStorage` a la base.

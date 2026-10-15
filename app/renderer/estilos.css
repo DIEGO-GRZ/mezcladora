@@ -201,6 +201,11 @@ select{background:var(--bg);color:var(--text);border:1px solid var(--line);borde
 .navItem:disabled{color:var(--muted);opacity:.55;cursor:default}
 .navItem .n{color:var(--muted);font-size:12px}
 .navItem .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Árbol de carpetas: sangría por nivel y flecha para desplegar */
+.navItem.dir{justify-content:flex-start;gap:2px;padding-left:calc(4px + var(--nivel, 0) * 14px)}
+.navItem.dir .nm{flex:1;min-width:0}
+.navItem .flecha{flex:0 0 16px;text-align:center;color:var(--muted);font-size:11px;border-radius:4px}
+.navItem .flecha[data-toggle]:hover{color:var(--text);background:var(--line)}
 .navBtns{display:flex;gap:6px;margin-top:8px}
 .navBtns .btn{flex:1;justify-content:center}
 .search{flex:1 1 240px;display:flex;align-items:center;gap:8px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:0 10px;min-height:36px;cursor:text}

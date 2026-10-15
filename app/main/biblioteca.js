@@ -118,10 +118,15 @@ function canciones() {
   return db.prepare(`
     SELECT c.id, c.nombre, c.titulo, c.artista, c.nombre_manual, c.tipo, c.tamano, c.duracion, c.ancho, c.alto, c.falta,
            c.stems, c.stems_info, c.bpm, c.primer_beat, c.tono, c.camelot, c.inicio_voz, c.analisis,
-           c.carpeta_id, k.ruta AS carpeta
+           c.carpeta_id, k.ruta AS carpeta, c.ruta
     FROM canciones c JOIN carpetas k ON k.id = c.carpeta_id
     ORDER BY c.falta, COALESCE(NULLIF(c.artista, ''), c.titulo) COLLATE NOCASE, c.titulo COLLATE NOCASE
-  `).all().map(c => ({ ...c, clave: claveStems(c.nombre, c.tamano) })); // carpeta de sus stems
+  `).all().map(({ ruta, ...c }) => ({
+    ...c,
+    clave: claveStems(c.nombre, c.tamano), // carpeta de sus stems
+    // Subcarpeta dentro de su carpeta de la biblioteca ('' = suelta en la raíz), para el árbol de carpetas
+    subcarpeta: path.relative(c.carpeta, path.dirname(ruta)).replace(/\//g, '\\'),
+  }));
 }
 
 // Solo se sirven archivos que están en la biblioteca (nunca una ruta arbitraria)

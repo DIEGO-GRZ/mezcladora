@@ -919,7 +919,10 @@ async function applyOutputs() {
 
 // ---------- Biblioteca ----------
 // lib.vista = lo que se ve con la categoría y la búsqueda actuales; lib.sel es un índice dentro de la vista
-const lib = { canciones: [], carpetas: [], vista: [], sel: 0, cat: store.get('cfg:libCat', 'todo'), q: '' };
+// lib.cat = categoría ('todo', 'video'...) o carpeta del árbol ('dir:<id de carpeta>|<subcarpeta>')
+const lib = { canciones: [], carpetas: [], vista: [], sel: 0, cat: store.get('cfg:libCat', 'todo'), q: '',
+  abiertas: new Set(store.get('cfg:libAbiertas', [])) }; // carpetas desplegadas en el árbol
+if (lib.cat.startsWith('carpeta:')) lib.cat = `dir:${lib.cat.slice(8)}|`; // guardado antes del árbol
 
 // Categorías del diseño; las que aún no existen se ven desactivadas
 const CATEGORIAS = [
@@ -942,14 +945,59 @@ async function cargarBiblioteca() {
   try {
     [lib.canciones, lib.carpetas] = await Promise.all([window.mezcladora.biblioteca.canciones(), window.mezcladora.biblioteca.carpetas()]);
   } catch { lib.canciones = []; toast('No se pudo leer la biblioteca'); }
-  for (const c of lib.canciones) indexarBusqueda(c);
+  for (const c of lib.canciones) { indexarBusqueda(c); c._dir = `dir:${c.carpeta_id}|${c.subcarpeta || ''}`; }
+  // Si la carpeta abierta ya no existe (se quitó o se renombró en Windows), volver a "Todo"
+  if (lib.cat.startsWith('dir:')) {
+    const existe = lib.carpetas.some(k => lib.cat === `dir:${k.id}|`)
+      || lib.canciones.some(c => c._dir === lib.cat || c._dir.startsWith(`${lib.cat}\\`));
+    if (!existe) { lib.cat = 'todo'; store.set('cfg:libCat', lib.cat); }
+  }
   filtrarBiblioteca();
 }
 
+// Una carpeta muestra solo sus canciones (no las de sus subcarpetas), como el Explorador de Windows.
+// Al buscar se busca en toda la biblioteca, sin importar la carpeta abierta (sigue marcada para volver).
 function filtroActual() {
-  if (lib.cat.startsWith('carpeta:')) { const id = Number(lib.cat.slice(8)); return c => c.carpeta_id === id; }
+  if (lib.cat.startsWith('dir:')) return lib.q.trim() ? () => true : c => c._dir === lib.cat;
   return (CATEGORIAS.find(k => k.id === lib.cat && k.filtro) || CATEGORIAS[0]).filtro;
 }
+
+// Árbol: cada carpeta agregada es una raíz; debajo, sus subcarpetas tal como están en el disco (solo las que
+// tienen canciones adentro). n = canciones en esa carpeta, total = contando sus subcarpetas.
+function arbolCarpetas() {
+  const nodo = (id, nombre, ruta) => ({ id, nombre, ruta, hijos: new Map(), n: 0, total: 0 });
+  const raices = new Map(lib.carpetas.map(k => [k.id, nodo(`dir:${k.id}|`, carpetaCorta(k.ruta), k.ruta)]));
+  for (const c of lib.canciones) {
+    let actual = raices.get(c.carpeta_id);
+    if (!actual) continue;
+    actual.total++;
+    let sub = '';
+    for (const parte of (c.subcarpeta || '').split('\\').filter(Boolean)) {
+      sub = sub ? `${sub}\\${parte}` : parte;
+      if (!actual.hijos.has(parte)) actual.hijos.set(parte, nodo(`dir:${c.carpeta_id}|${sub}`, parte, `${actual.ruta}\\${parte}`));
+      actual = actual.hijos.get(parte);
+      actual.total++;
+    }
+    actual.n++;
+  }
+  return [...raices.values()];
+}
+
+function htmlArbol(nodos, nivel = 0) {
+  return nodos.map(k => {
+    const hijos = [...k.hijos.values()].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base', numeric: true }));
+    const abierta = lib.abiertas.has(k.id);
+    const flecha = hijos.length
+      ? `<span class="flecha" data-toggle title="${abierta ? 'Plegar' : 'Desplegar'}">${abierta ? '▾' : '▸'}</span>`
+      : '<span class="flecha"></span>';
+    const detalle = k.total > k.n ? ` · ${k.total} contando subcarpetas` : '';
+    return `<button class="navItem dir${lib.cat === k.id ? ' on' : ''}" style="--nivel:${nivel}" data-cat="${esc(k.id)}" title="${esc(k.ruta)}\n${k.n} aquí${detalle}">
+        ${flecha}<span class="nm">${esc(k.nombre)}</span><span class="n">${k.n || ''}</span></button>`
+      + (abierta ? htmlArbol(hijos, nivel + 1) : '');
+  }).join('');
+}
+
+function guardarAbiertas() { store.set('cfg:libAbiertas', [...lib.abiertas]); }
 
 // Recalcula la vista conservando la canción seleccionada si sigue visible
 function filtrarBiblioteca() {
@@ -1003,21 +1051,22 @@ function renderNav() {
   $('#libCats').innerHTML = CATEGORIAS.map(k => k.pend
     ? `<button class="navItem" disabled title="Llega en la etapa ${k.pend}"><span class="nm">${k.nombre}</span></button>`
     : `<button class="navItem${lib.cat === k.id ? ' on' : ''}" data-cat="${k.id}"><span class="nm">${k.nombre}</span><span class="n">${cuenta(k.filtro)}</span></button>`).join('');
-  $('#libFolders').innerHTML = lib.carpetas.map(k => `<button class="navItem${lib.cat === `carpeta:${k.id}` ? ' on' : ''}" data-cat="carpeta:${k.id}" title="${esc(k.ruta)}">
-      <span class="nm">${esc(carpetaCorta(k.ruta))}</span><span class="n">${cuenta(c => c.carpeta_id === k.id)}</span></button>`).join('')
-    || '<div class="muted small">Sin carpetas</div>';
+  $('#libFolders').innerHTML = htmlArbol(arbolCarpetas()) || '<div class="muted small">Sin carpetas</div>';
 }
 
 function renderBiblioteca() {
   renderNav();
   const total = lib.canciones.length, n = lib.vista.length;
-  $('#libCount').textContent = !total ? '' : n === total ? `${total} archivos` : `${n} de ${total}`;
+  const enTodo = lib.q.trim() && lib.cat.startsWith('dir:') ? ' · en toda la biblioteca' : '';
+  $('#libCount').textContent = !total ? '' : n === total ? `${total} archivos` : `${n} de ${total}${enTodo}`;
   const tbody = $('#libRows');
   if (!n) {
     tbody.innerHTML = `<tr><td colspan="9" class="libEmpty">${
       !lib.carpetas.length ? 'Agrega tu carpeta de música con "+ Carpeta".'
       : !total ? 'No encontré canciones ni videos en tus carpetas. Presiona "Actualizar".'
-      : lib.q ? `Nada coincide con "${esc(lib.q)}".` : 'No hay nada en esta categoría.'}</td></tr>`;
+      : lib.q ? `Nada coincide con "${esc(lib.q)}".`
+      : lib.cat.startsWith('dir:') ? 'Esta carpeta no tiene canciones sueltas: abre una de sus subcarpetas.'
+      : 'No hay nada en esta categoría.'}</td></tr>`;
     return;
   }
   const enDeck = id => ['A', 'B'].filter(k => decks[k]?.libId === id).join('');
@@ -1279,7 +1328,15 @@ $('#libRows').addEventListener('click', e => {
 $('.libNav').addEventListener('click', e => {
   const b = e.target.closest('[data-cat]');
   if (!b) return;
-  lib.cat = b.dataset.cat;
+  const id = b.dataset.cat;
+  // La flecha solo despliega o pliega; el nombre abre la carpeta (y la despliega para ver sus subcarpetas)
+  if (e.target.closest('[data-toggle]')) {
+    if (!lib.abiertas.delete(id)) lib.abiertas.add(id);
+    guardarAbiertas();
+    return renderNav();
+  }
+  if (id.startsWith('dir:') && !lib.abiertas.has(id)) { lib.abiertas.add(id); guardarAbiertas(); }
+  lib.cat = id;
   store.set('cfg:libCat', lib.cat);
   filtrarBiblioteca();
   $('.libWrap').scrollTop = 0;
