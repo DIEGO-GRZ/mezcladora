@@ -484,7 +484,7 @@ function deckHTML(id) {
   <div class="drop">Arrastra aquí una canción de la biblioteca o de una carpeta, o haz clic para elegir un archivo</div>
   <input type="file" accept="audio/*,video/*,.mkv,.mov" hidden>
   <div>
-    <div class="bar"><canvas class="ovw"></canvas><div class="fill"></div><div class="mark"></div><div class="head"></div></div>
+    <div class="bar"><canvas class="ovw"></canvas><div class="fill"></div><div class="mark"></div><div class="markFin"></div><div class="head"></div></div>
     <div class="times">
       <span class="mono cur">0:00</span>
       <span class="markinfo"></span>
@@ -589,15 +589,16 @@ function loadFile(d, file) {
 }
 
 // Carga una canción de la biblioteca (se sirve desde app://mezcladora/medio/<id>)
-function loadTrack(d, c) {
+function loadTrack(d, c, opciones = {}) {
   if (!c || c.falta) { toast('Ese archivo ya no está en su carpeta'); return false; }
   return cargarEnDeck(d, { name: c.nombre, size: c.tamano, url: `/medio/${c.id}`, isVideo: c.tipo === 'video', libId: c.id,
-    titulo: c.titulo, artista: c.artista });
+    titulo: c.titulo, artista: c.artista }, opciones);
 }
 
 // m = { name, size, url, isVideo, blob?, libId? }. La marca de inicio se guarda por nombre|tamaño, venga de donde venga.
-function cargarEnDeck(d, m) {
-  if (isOnAir(d) && !confirm(`El deck ${d.id} está sonando al aire. ¿Reemplazar la canción?`)) {
+// opciones.forzar = no preguntar aunque esté al aire (GO de una obra: es a propósito y un diálogo detendría la función)
+function cargarEnDeck(d, m, opciones = {}) {
+  if (!opciones.forzar && isOnAir(d) && !confirm(`El deck ${d.id} está sonando al aire. ¿Reemplazar la canción?`)) {
     if (m.blob) URL.revokeObjectURL(m.url);
     return false;
   }
@@ -646,8 +647,9 @@ function deckAction(d, act) {
   switch (act) {
     case 'play': togglePlay(d); break;
     case 'cue': toggleCue(d); break;
-    case 'mark': setMark(d); break;
-    case 'clearMark': clearMark(d); break;
+    // En modo Teatro, con una escena cargada en el deck: Inicio y Fin de la escena (teatro.js)
+    case 'mark': if (!Teatro.marcarDeck(d, 'inicio')) setMark(d); break;
+    case 'clearMark': if (!Teatro.marcarDeck(d, 'fin')) clearMark(d); break;
     case 'tomark': if (needTrack(d)) d.audio.currentTime = d.mark ?? 0; break;
     case 'back': if (needTrack(d)) d.audio.currentTime = Math.max(0, d.audio.currentTime - 5); break;
     case 'fwd': if (needTrack(d)) d.audio.currentTime = Math.min(d.audio.duration || 0, d.audio.currentTime + 5); break;
@@ -738,7 +740,18 @@ function clearMark(d) {
   toast(`Deck ${d.id}: marca borrada`);
 }
 function renderMark(d) {
-  const m = $('.mark', d.el), info = $('.markinfo', d.el), dur = d.audio.duration;
+  const m = $('.mark', d.el), mf = $('.markFin', d.el), info = $('.markinfo', d.el), dur = d.audio.duration;
+  // Modo Teatro con una escena cargada: sus marcas de inicio y fin
+  const esc = typeof Teatro !== 'undefined' ? Teatro.marcasDeck(d) : null;
+  if (esc && isFinite(dur) && dur > 0) {
+    m.style.display = 'block'; m.style.left = `${Math.min(1, esc.inicio / dur) * 100}%`;
+    mf.style.display = esc.fin != null ? 'block' : 'none';
+    if (esc.fin != null) mf.style.left = `${Math.min(1, esc.fin / dur) * 100}%`;
+    info.textContent = `Escena ${esc.n} · Inicio ${fmt(esc.inicio)} · Fin ${esc.fin != null ? fmt(esc.fin) : 'al final'} · `
+      + `${Teclas.etiqueta(`${d.id}.mark`)} / ${Teclas.etiqueta(`${d.id}.clearMark`)}`;
+    return;
+  }
+  mf.style.display = 'none';
   if (d.mark != null && isFinite(dur) && dur > 0) {
     m.style.display = 'block'; m.style.left = `${(d.mark / dur) * 100}%`;
     info.textContent = `Inicio ${fmt(d.mark)} · ${Teclas.etiqueta(`${d.id}.clearMark`)} borra`;
@@ -779,22 +792,24 @@ function updateOnAir() {
   updateVideoOut();
 }
 
-function autoTransition(instant) {
+// secs, pararViejo y destino: el show de teatro usa el fundido de cada escena, siempre detiene la anterior
+// y elige a qué deck ir (aunque el crossfader esté a medio camino de un fundido anterior)
+function autoTransition(instant, secs = state.fade, pararViejo = state.stopOld, destino = null) {
   initAudio();
   if (state.trans) return toast('Ya hay una transición en curso (mueve el crossfader para cancelarla)');
-  const from = state.xf < 0.5 ? decks.A : decks.B;
-  const to = from === decks.A ? decks.B : decks.A;
+  const to = destino || (state.xf < 0.5 ? decks.B : decks.A);
+  const from = to === decks.A ? decks.B : decks.A;
   if (!to.file) return toast(`Primero carga una canción en el deck ${to.id}`);
   if (to.audio.ended) to.audio.currentTime = to.mark ?? 0;
   if (to.audio.paused) to.audio.play().catch(() => toast(`Deck ${to.id}: no se pudo reproducir`));
   if (to.vol === 0) toast(`Ojo: el volumen del deck ${to.id} está en cero`);
   const endX = to.id === 'A' ? 0 : 1;
 
-  if (instant) { setXf(endX, true); finishOld(from); return; }
+  if (instant) { setXf(endX, true); finishOld(from, pararViejo); return; }
 
   // Curva de potencia constante programada en el motor de audio
   // (sigue sonando bien aunque cambies de pestaña)
-  const startX = state.xf, secs = state.fade, n = 128;
+  const startX = state.xf, n = 128;
   const ca = new Float32Array(n), cb = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     const x = startX + (endX - startX) * i / (n - 1);
@@ -815,7 +830,7 @@ function autoTransition(instant) {
   tr.timer = setTimeout(() => {
     if (state.trans !== tr) return;
     cancelAnimationFrame(tr.raf); state.trans = null;
-    setXf(endX, false); applyCrossfader(); finishOld(from); setTransUI(false);
+    setXf(endX, false); applyCrossfader(); finishOld(from, pararViejo); setTransUI(false);
   }, secs * 1000 + 60);
   setTransUI(true);
 }
@@ -824,7 +839,7 @@ function cancelTransition() {
   cancelAnimationFrame(tr.raf); clearTimeout(tr.timer);
   state.trans = null; setTransUI(false);
 }
-function finishOld(from) { if (state.stopOld && !from.audio.paused) from.audio.pause(); }
+function finishOld(from, parar = state.stopOld) { if (parar && !from.audio.paused) from.audio.pause(); }
 function setTransUI(on) {
   $('#autoBtn').classList.toggle('mixing', on);
   if (on) $('#autoTxt').textContent = 'MEZCLANDO…'; else updateOnAir();
@@ -1562,6 +1577,7 @@ function panic() {
   initAudio();
   if (panico) return;
   cancelTransition();
+  Teatro.detener(false); // nada sigue solo después de un pánico
   const g = masterOut.gain, t = ctx.currentTime;
   holdParam(g); g.linearRampToValueAtTime(0, t + 2);
   $('#panicBtn').classList.add('on');
@@ -1598,8 +1614,8 @@ document.addEventListener('keydown', e => {
   if (a.pend) return avisoPendiente(a.clave);
   if (a.deck) return deckAction(decks[a.deck], a.id);
   switch (a.id) {
-    case 'trans': autoTransition(false); break;
-    case 'cut': autoTransition(true); break;
+    case 'trans': if (Teatro.modo === 'teatro') Teatro.go(); else autoTransition(false); break;
+    case 'cut': if (Teatro.modo === 'teatro') Teatro.parar(); else autoTransition(true); break;
     case 'xfLeft': setXf(state.xf - 0.05, true); break;
     case 'xfRight': setXf(state.xf + 0.05, true); break;
     case 'xfLeftBig': setXf(state.xf - 0.2, true); break;

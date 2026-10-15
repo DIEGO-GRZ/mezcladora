@@ -91,16 +91,27 @@ const Teatro = (() => {
       return filaHTML(e, i, c, dur);
     }).join('') : '<tr><td colspan="11" class="libEmpty">Obra vacía: arrastra canciones de la biblioteca sobre su nombre, en el panel de la izquierda.</td></tr>';
     $('#libCount').textContent = es.length ? `${es.length} escenas · ${incompleto ? '≥ ' : ''}${fmt(total)}` : '';
+    estadoShow();
     return true;
+  }
+
+  // Todo se guarda solo al cambiarlo; este aviso lo confirma
+  let guardadoTimer;
+  function avisarGuardado() {
+    const el = $('#obraGuardado');
+    el.classList.add('show');
+    clearTimeout(guardadoTimer);
+    guardadoTimer = setTimeout(() => el.classList.remove('show'), 1500);
   }
 
   function filaHTML(e, i, c, dur) {
     const falta = !c || c.falta;
     const ini = inicioReal(e, c), fin = finReal(e, c);
     const mal = fin != null && fin <= ini;
-    return `<tr data-i="${i}" data-id="${e.id}" class="${i === sel ? 'sel' : ''}${falta ? ' falta' : ''}">
+    const suena = show?.obra === obra && show.i === i;
+    return `<tr data-i="${i}" data-id="${e.id}" class="${i === sel ? 'sel' : ''}${falta ? ' falta' : ''}${suena ? ' sonando' : ''}">
       <td class="asa" draggable="true" title="Arrastra para cambiar el orden (o a un deck para escucharla)">⠿</td>
-      <td class="num">${i + 1}</td>
+      <td class="num">${suena ? '▶' : i + 1}</td>
       <td class="tTit" title="${esc(c?.nombre || '')}">${c ? esc(tituloDe(c)) : '(canción borrada)'}${falta ? ' <span class="tag">NO ENCONTRADO</span>' : ''}</td>
       <td><input type="text" class="eT" data-campo="inicio" value="${fmtT(e.inicio)}" placeholder="${fmtT(marcaDe(c)) || '0:00'}"
         title="Inicio (vacío = la marca de inicio de la canción). Ej. 1:42 o 1:42.5"></td>
@@ -142,6 +153,7 @@ const Teatro = (() => {
     if (!nueva) { toast('No se pudo guardar el cambio'); return refrescarFila(tr, e); }
     Object.assign(e, nueva);
     refrescarFila(tr, e);
+    avisarGuardado();
   }
 
   // Redibuja solo esa fila (sin tocar la que está editando el usuario) y el total
@@ -197,6 +209,7 @@ const Teatro = (() => {
     obra.escenas = obra.escenas.filter(x => x !== e);
     contar();
     filtrarBiblioteca();
+    avisarGuardado();
   }
 
   async function mover(desde, hasta) {
@@ -207,6 +220,7 @@ const Teatro = (() => {
     obra.escenas = es;
     sel = hasta;
     filtrarBiblioteca();
+    avisarGuardado();
   }
 
   async function renombrar(nombre) {
@@ -218,6 +232,7 @@ const Teatro = (() => {
     if (o) o.nombre = guardado;
     $('#obraNombre').value = guardado;
     renderNav();
+    avisarGuardado();
   }
 
   async function borrar() {
@@ -238,16 +253,202 @@ const Teatro = (() => {
     $(`#obraRows tr[data-i="${sel}"]`)?.classList.remove('sel');
     sel = Math.max(0, Math.min(n - 1, sel + delta));
     const fila = $(`#obraRows tr[data-i="${sel}"]`);
+    estadoShow();
     if (!fila) return;
     fila.classList.add('sel');
     const wrap = $('.libWrap'), cab = $('#obraTabla thead').offsetHeight;
     if (fila.offsetTop - cab < wrap.scrollTop) wrap.scrollTop = fila.offsetTop - cab;
     else if (fila.offsetTop + fila.offsetHeight > wrap.scrollTop + wrap.clientHeight) wrap.scrollTop = fila.offsetTop + fila.offsetHeight - wrap.clientHeight;
   }
-  function cargar(deckId, i = sel) {
-    const e = obra?.escenas[i], c = e && cancion(e);
+  // Escuchar una escena: se carga ya en su Inicio y el deck queda ligado a ella (para marcar con R / Shift+R)
+  async function cargar(deckId, i = sel) {
+    const e = obra?.escenas[i], c = e && cancion(e), d = decks[deckId];
     if (!c) return toast('No hay escena elegida');
-    if (loadTrack(decks[deckId], c)) toast(`Deck ${deckId}: ${tituloDe(c)}`);
+    if (!loadTrack(d, c)) return;
+    const o = obra;
+    ligar(d, o, e);
+    toast(`Deck ${deckId}: escena ${i + 1}${modo === 'teatro' ? ` · ${Teclas.etiqueta(`${deckId}.mark`)} marca su inicio, ${Teclas.etiqueta(`${deckId}.clearMark`)} su fin` : ''}`);
+    const loadId = d.loadId;
+    if (await esperarCarga(d, loadId)) d.audio.currentTime = Math.min(inicioReal(e, c), Math.max(0, (d.audio.duration || 1) - 0.5));
+  }
+
+  // ---------- Marcar inicio y fin escuchando ----------
+  // Un deck queda ligado a la escena que se cargó en él (botones A/B de la escena, o GO). En modo Teatro,
+  // la tecla de "Marcar inicio" del deck pone el Inicio de esa escena y con Shift, su Fin.
+  function ligar(d, o, e) {
+    d.escena = { obra: o, e, loadId: d.loadId };
+    renderMark(d);
+  }
+  function ligada(d) {
+    const l = d.escena;
+    return l && l.loadId === d.loadId && l.obra.escenas.includes(l.e) ? l : null;
+  }
+  // Para la barra del deck: { n, inicio, fin } o null
+  function marcasDeck(d) {
+    if (modo !== 'teatro') return null;
+    const l = ligada(d);
+    if (!l) return null;
+    return { n: l.obra.escenas.indexOf(l.e) + 1, inicio: inicioReal(l.e, cancion(l.e)), fin: l.e.fin };
+  }
+  // Devuelve true si la tecla se usó para la escena (en modo DJ, false: marca normal de la canción)
+  function marcarDeck(d, campo) {
+    if (modo !== 'teatro') return false;
+    if (!needTrack(d)) return true;
+    const l = ligada(d);
+    if (!l) {
+      toast(`Deck ${d.id}: carga una escena con sus botones A / B para marcar su inicio y fin`);
+      return true;
+    }
+    guardarMarca(d, l, campo);
+    return true;
+  }
+  async function guardarMarca(d, l, campo) {
+    const e = l.e, c = cancion(e), n = l.obra.escenas.indexOf(e) + 1;
+    const t = Math.round(d.audio.currentTime * 10) / 10;
+    const fin = finReal(e, c), ini = inicioReal(e, c);
+    if (campo === 'inicio' && fin != null && t >= fin) return toast(`Escena ${n}: el inicio tiene que ir antes del fin (${fmtT(fin)})`);
+    if (campo === 'fin' && t <= ini) return toast(`Escena ${n}: el fin tiene que ir después del inicio (${fmtT(ini)})`);
+    const nueva = await api.editarEscena(e.id, { [campo]: t });
+    if (!nueva) return toast('No se pudo guardar la marca');
+    Object.assign(e, nueva);
+    renderMark(d);
+    if (obra === l.obra) filtrarBiblioteca();
+    avisarGuardado();
+    toast(`Escena ${n}: ${campo === 'inicio' ? 'Inicio' : 'Fin'} en ${fmtT(t)}`);
+  }
+
+  // ---------- Show: GO, fin de escena y encadenado ----------
+  // GO carga la escena elegida en el deck que no suena, salta a su inicio, pone su volumen y hace la
+  // transición con su fundido de entrada. Un vigilante (temporizador, sigue aunque la ventana esté
+  // minimizada) revisa el fin: Siguiente sola = la siguiente entra de modo que su fundido termine en el fin;
+  // Parar = baja en 2 s terminando en el fin; Repetir = vuelve al inicio.
+  const SALIDA = 2;          // s del fundido al parar
+  let show = null;           // { obra, i, e, deck, loadId, disparado }
+  let lanzando = 0;          // evita dos GO encimados mientras carga una escena
+  let vigilante = null;
+
+  function esperarCarga(d, loadId) {
+    return new Promise(res => {
+      if (d.audio.readyState >= 3) return res(true);
+      const fin = ok => { clearTimeout(t); d.audio.removeEventListener('canplay', listo); res(ok && loadId === d.loadId); };
+      const listo = () => fin(true);
+      const t = setTimeout(() => fin(false), 10000);
+      d.audio.addEventListener('canplay', listo);
+    });
+  }
+
+  async function lanzar(o, i) {
+    const e = o.escenas[i], c = e && cancion(e);
+    if (!e) return toast('No hay más escenas');
+    if (!c || c.falta) { toast(`Escena ${i + 1}: el archivo no se encuentra`); return detener(false); }
+    initAudio();
+    const turno = ++lanzando;
+    cancelTransition();
+    // El deck contrario al de la escena que suena (o al que está al aire, si no hay show)
+    const d = show ? (show.deck === decks.A ? decks.B : decks.A) : (state.xf < 0.5 ? decks.B : decks.A);
+    if (!loadTrack(d, c, { forzar: true })) return;
+    ligar(d, o, e);
+    const loadId = d.loadId;
+    if (!await esperarCarga(d, loadId) || turno !== lanzando) {
+      if (turno === lanzando) toast(`Escena ${i + 1}: no se pudo cargar a tiempo`);
+      return;
+    }
+    d.audio.currentTime = Math.min(inicioReal(e, c), Math.max(0, (d.audio.duration || 1) - 0.5));
+    setVol(d, e.volumen);
+    $(`.fcol[data-deck="${d.id}"] .vol`).value = Math.round(e.volumen * 100);
+    autoTransition(e.entrada <= 0, Math.max(0.05, e.entrada), true, d);
+    show = { obra: o, i, e, deck: d, loadId, disparado: false };
+    if (obra === o) sel = Math.min(i + 1, o.escenas.length - 1);
+    if (!vigilante) vigilante = setInterval(vigilar, 50);
+    filtrarBiblioteca();
+  }
+
+  function go() {
+    if (!obra) return toast('Abre una obra para lanzar sus escenas');
+    if (!obra.escenas.length) return toast('La obra no tiene escenas');
+    // Si ya sonó la última y el cursor sigue ahí, no la repite por accidente
+    if (show?.obra === obra && show.i === sel && sel === obra.escenas.length - 1 && !show.deck.audio.paused) {
+      return toast('Ya es la última escena');
+    }
+    lanzar(obra, sel);
+  }
+
+  // Baja la escena actual en `secs` y la pausa; corta la cadena
+  function bajarYParar(d, secs) {
+    const g = d.volGain?.gain;
+    if (!g || d.audio.paused) return;
+    const t = ctx.currentTime;
+    holdParam(g); g.linearRampToValueAtTime(0, t + secs);
+    const loadId = d.loadId;
+    setTimeout(() => {
+      if (d.loadId === loadId) d.audio.pause();
+      holdParam(g); g.setValueAtTime(d.vol, ctx.currentTime + 0.02); // listo para la próxima
+    }, secs * 1000 + 60);
+  }
+
+  function parar() {
+    if (!show) return toast('No hay ninguna escena sonando');
+    const d = show.deck;
+    detener(false);
+    bajarYParar(d, SALIDA);
+    toast('Escena detenida');
+  }
+
+  // Corta la cadena (Pánico, Parar, o cuando el usuario cambia el deck de la escena)
+  function detener(redibujar = true) {
+    show = null;
+    lanzando++;
+    clearInterval(vigilante); vigilante = null;
+    if (redibujar) filtrarBiblioteca(); else estadoShow();
+  }
+
+  function vigilar() {
+    if (!show) return;
+    const { deck: d, e, obra: o, i } = show;
+    if (d.loadId !== show.loadId) return detener(); // alguien cargó otra canción en ese deck
+    const c = cancion(e), a = d.audio;
+    if (a.paused && !a.ended) return estadoShow();   // en pausa a mano: se espera
+    const r = ritmo(d);
+    const fin = Math.min(finReal(e, c) ?? a.duration, a.duration || Infinity);
+    const ini = inicioReal(e, c);
+    const falta = (fin - a.currentTime) / r;           // segundos reales hasta el fin
+    estadoShow(falta);
+    if (show.disparado || !isFinite(falta)) return;
+    if (e.al_fin === 'repetir') {
+      if (falta <= 0.03 || a.ended) { a.currentTime = ini; if (a.paused) a.play().catch(() => {}); }
+      return;
+    }
+    const sig = o.escenas[i + 1];
+    if (e.al_fin === 'siguiente' && sig) {
+      // La siguiente entra a tiempo para que su fundido termine en el fin de esta
+      const anticipo = Math.min(sig.entrada, Math.max(0, fin - ini) / r);
+      if (falta <= anticipo || a.ended) { show.disparado = true; lanzar(o, i + 1); }
+      return;
+    }
+    // Parar (o "Siguiente sola" en la última escena)
+    if (falta <= SALIDA || a.ended) {
+      show.disparado = true;
+      bajarYParar(d, Math.max(0.05, Math.min(SALIDA, falta)));
+      setTimeout(() => { if (show?.deck === d && show.disparado) detener(); }, SALIDA * 1000 + 200);
+    }
+  }
+
+  // Barra de estado del show (arriba de la tabla) y marca de la escena que suena
+  function estadoShow(falta) {
+    const el = $('#obraEstado');
+    if (!el) return;
+    if (!show) {
+      el.textContent = obra?.escenas.length ? `Siguiente: escena ${sel + 1}` : '';
+      el.className = 'obraEstado';
+    } else {
+      const sig = show.obra.escenas[show.i + 1];
+      const luego = show.e.al_fin === 'repetir' ? 'se repite'
+        : show.e.al_fin === 'siguiente' && sig ? `sigue la ${show.i + 2} sola` : 'para';
+      const t = falta != null && isFinite(falta) ? ` · faltan ${fmt(Math.max(0, falta))}` : '';
+      el.textContent = `▶ Escena ${show.i + 1}${show.deck.audio.paused ? ' (en pausa)' : ''}${t} · luego ${luego}`;
+      el.className = 'obraEstado sonando';
+    }
+    $('#obraParar').disabled = !show;
   }
 
   // ---------- Modo (DJ / Teatro) ----------
@@ -256,12 +457,13 @@ const Teatro = (() => {
     store.set('cfg:modo', modo);
     document.querySelectorAll('.modos [data-modo]').forEach(b => b.classList.toggle('on', b.dataset.modo === modo));
     document.body.classList.toggle('modoTeatro', modo === 'teatro');
+    Object.values(decks).forEach(renderMark); // las marcas de la escena solo se ven en modo Teatro
     if (modo === 'teatro' && !lib.cat.startsWith('obra:')) {
       const ultima = store.get('cfg:obra', null);
       const o = obras.find(x => x.id === ultima) || obras[0];
       if (o) abrir(o.id).then(filtrarBiblioteca);
     }
-    if (avisar) toast(modo === 'teatro' ? 'Modo Teatro: lanzar escenas llega en el siguiente paso' : 'Modo DJ');
+    if (avisar) toast(modo === 'teatro' ? `Modo Teatro: ${Teclas.etiqueta('trans')} = GO (siguiente escena) · ${Teclas.etiqueta('cut')} = parar` : 'Modo DJ');
   }
 
   // ---------- Eventos ----------
@@ -273,6 +475,8 @@ const Teatro = (() => {
     ponerModo(modo, false);
 
     $('#crearObra').addEventListener('click', crearDesdeCarpeta);
+    $('#obraGo').addEventListener('click', () => { initAudio(); go(); });
+    $('#obraParar').addEventListener('click', parar);
     $('#obraBorrar').addEventListener('click', borrar);
     const nom = $('#obraNombre');
     nom.addEventListener('change', () => renombrar(nom.value));
@@ -357,7 +561,7 @@ const Teatro = (() => {
   }
 
   return {
-    iniciar, render, renderNav, abrir, abierta, moverSel, cargar,
+    iniciar, render, renderNav, abrir, abierta, moverSel, cargar, go, parar, detener, marcasDeck, marcarDeck,
     get modo() { return modo; },
   };
 })();

@@ -108,6 +108,7 @@ kbd+kbd{margin-left:3px}
 .bar .fill{position:absolute;top:0;bottom:0;left:0;width:0;background:color-mix(in srgb,var(--c) 30%,transparent)}
 .bar .head{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--text);left:0}
 .bar .mark{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--warn);display:none}
+.bar .markFin{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--out);display:none}
 .deck.ending .bar{animation:blink 1s infinite}
 @keyframes blink{50%{box-shadow:0 0 0 2px var(--warn) inset}}
 .times{display:flex;justify-content:space-between;margin-top:6px;font-size:12px;color:var(--muted);gap:8px}
@@ -284,6 +285,13 @@ select{background:var(--bg);color:var(--text);border:1px solid var(--line);borde
 .obraHead{display:flex;align-items:center;gap:8px}
 #obraNombre{font:600 16px var(--cond);color:var(--text);background:transparent;border:1px solid transparent;border-radius:6px;padding:4px 8px;width:260px}
 #obraNombre:hover,#obraNombre:focus{border-color:var(--line);background:var(--bg);outline:none}
+.obraHead .btn.go.obraGo{flex:0 0 auto;min-height:34px;padding:0 16px;font-size:14px}
+.obraEstado{font:500 12px var(--mono);color:var(--muted);white-space:nowrap}
+.obraEstado.sonando{color:var(--ok)}
+.obraGuardado{font-size:12px;color:var(--ok);opacity:0;transition:opacity .3s}
+.obraGuardado.show{opacity:1}
+.escenas tr.sonando td{background:color-mix(in srgb,var(--ok) 12%,transparent)}
+.escenas tr.sonando td.num{color:var(--ok)}
 .navItem.obra.soltar{outline:2px dashed var(--ok);outline-offset:-2px}
 .escenas td{padding-top:3px;padding-bottom:3px}
 .escenas td.asa,.escenas th.asa{width:18px;padding-right:0;color:var(--muted);cursor:grab;text-align:center}

@@ -109,6 +109,10 @@
       <span id="libCount" class="libCount"></span>
       <div class="obraHead" id="obraHead" hidden>
         <input type="text" id="obraNombre" maxlength="80" spellcheck="false" aria-label="Nombre de la obra" title="Clic para cambiar el nombre">
+        <button class="btn go obraGo" id="obraGo" title="Lanza la escena elegida (en modo Teatro: Espacio)">▶ GO <kbd data-tecla="trans"></kbd></button>
+        <button class="btn sm" id="obraParar" disabled title="Baja la escena actual en 2 s y corta la cadena (en modo Teatro: Shift+Espacio)">■ Parar</button>
+        <span class="obraEstado" id="obraEstado"></span>
+        <span class="obraGuardado" id="obraGuardado">Guardado ✓</span>
         <button class="btn sm" id="obraBorrar" title="Borra la obra y sus escenas (las canciones siguen en la biblioteca)">Borrar obra</button>
       </div>
       <button class="btn sm" id="crearObra" hidden title="Crea una obra con las canciones de esta carpeta, en este orden">Crear obra</button>
