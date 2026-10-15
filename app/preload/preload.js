@@ -21,6 +21,19 @@ contextBridge.exposeInMainWorld('mezcladora', {
     // Corrige título/artista a mano; datos vacíos = volver a lo automático → { titulo, artista, nombre_manual }
     editarNombre: (id, datos) => ipcRenderer.invoke('biblioteca:editarNombre', id, datos),
   },
+  // Teatro: cada función devuelve null / false / 0 si falló
+  obras: {
+    lista: () => ipcRenderer.invoke('obras:lista'),                       // [{ id, nombre, escenas }]
+    crear: (nombre, cancionIds) => ipcRenderer.invoke('obras:crear', nombre, cancionIds), // → id
+    renombrar: (id, nombre) => ipcRenderer.invoke('obras:renombrar', id, nombre),          // → nombre guardado
+    borrar: id => ipcRenderer.invoke('obras:borrar', id),
+    // [{ id, cancion_id, inicio, fin, entrada, al_fin, volumen, nota }] en orden
+    escenas: id => ipcRenderer.invoke('obras:escenas', id),
+    agregar: (id, cancionIds) => ipcRenderer.invoke('obras:agregar', id, cancionIds),       // → cuántas
+    editarEscena: (id, campos) => ipcRenderer.invoke('obras:editarEscena', id, campos),     // → escena como quedó
+    ordenar: (id, escenaIds) => ipcRenderer.invoke('obras:ordenar', id, escenaIds),
+    quitarEscena: id => ipcRenderer.invoke('obras:quitarEscena', id),
+  },
   preparador: {
     // { disponible, activo, cargando, pausado, musica, actual: { id, titulo, pct, etapa, urgente }, enCola }
     estado: () => ipcRenderer.invoke('preparador:estado'),

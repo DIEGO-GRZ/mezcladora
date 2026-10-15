@@ -14,9 +14,9 @@
   <div class="topL">
     <div class="logo">MEZCLADORA <span>PERSONAL</span></div>
     <nav class="modos" aria-label="Modo">
-      <button class="on">DJ</button>
+      <button class="on" data-modo="dj">DJ</button>
       <button disabled data-pend="6">Temas</button>
-      <button disabled data-pend="6">Teatro</button>
+      <button data-modo="teatro" title="Obras de teatro: lista de escenas">Teatro</button>
     </nav>
   </div>
   <div class="topR">
@@ -94,6 +94,8 @@
     <div class="lbl navSep">Carpetas</div>
     <div id="libFolders"></div>
     <div class="navBtns"><button class="btn sm" id="libAdd">+ Carpeta</button><button class="btn sm" id="libScan">Actualizar </button></div>
+    <div class="lbl navSep">Obras</div>
+    <div id="libObras"></div>
   </nav>
 
   <div class="panel libPanel">
@@ -105,12 +107,21 @@
       <div class="libKeys" id="libKeys"><kbd data-tecla="libUp"></kbd><kbd data-tecla="libDown"></kbd> elegir · <kbd data-tecla="loadA"></kbd> a deck A · <kbd data-tecla="loadB"></kbd> a deck B</div>
       <div class="searchHint" id="searchHint" hidden>Escribiendo: las teclas de la mezcladora están en pausa. <kbd>Enter</kbd> carga en A, <kbd>⇧Enter</kbd> en B. Clic fuera para volver.</div>
       <span id="libCount" class="libCount"></span>
+      <div class="obraHead" id="obraHead" hidden>
+        <input type="text" id="obraNombre" maxlength="80" spellcheck="false" aria-label="Nombre de la obra" title="Clic para cambiar el nombre">
+        <button class="btn sm" id="obraBorrar" title="Borra la obra y sus escenas (las canciones siguen en la biblioteca)">Borrar obra</button>
+      </div>
+      <button class="btn sm" id="crearObra" hidden title="Crea una obra con las canciones de esta carpeta, en este orden">Crear obra</button>
       <button class="btn sm" id="prepCarpeta" hidden title="Pone en la cola de stems todas las canciones de esta carpeta que aún no los tienen">Preparar carpeta</button>
     </div>
     <div class="libWrap">
-      <table class="lib">
+      <table class="lib" id="libTabla">
         <thead><tr><th class="cDeck"></th><th>Título</th><th>Artista</th><th class="num">Duración</th><th class="num">BPM</th><th>Tono</th><th>Video</th><th>Stems</th><th></th></tr></thead>
         <tbody id="libRows"><tr><td colspan="9" class="libEmpty">Cargando biblioteca…</td></tr></tbody>
+      </table>
+      <table class="lib escenas" id="obraTabla" hidden>
+        <thead><tr><th class="asa"></th><th class="num">#</th><th>Escena</th><th>Inicio</th><th>Fin</th><th class="num">Dura</th><th>Entrada</th><th>Al terminar</th><th>Vol.</th><th>Nota</th><th></th></tr></thead>
+        <tbody id="obraRows"></tbody>
       </table>
     </div>
     <div class="libFoot">Resolución en amarillo = se verá borroso en el proyector · <b>✎</b> corrige título y artista · BPM, tono y stems llegan en las etapas 2 y 3</div>
@@ -213,5 +224,6 @@
 <script src="teclas.js"></script>
 <script src="mezcladora.js"></script>
 <script src="configuracion.js"></script>
+<script src="teatro.js"></script>
 </body>
 </html>

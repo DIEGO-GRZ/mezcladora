@@ -279,6 +279,28 @@ select{background:var(--bg);color:var(--text);border:1px solid var(--line);borde
 
 /* ---------- Análisis ---------- */
 .lib td.compat{color:var(--ok);font-weight:600}
+
+/* ---------- Teatro: obras y escenas ---------- */
+.obraHead{display:flex;align-items:center;gap:8px}
+#obraNombre{font:600 16px var(--cond);color:var(--text);background:transparent;border:1px solid transparent;border-radius:6px;padding:4px 8px;width:260px}
+#obraNombre:hover,#obraNombre:focus{border-color:var(--line);background:var(--bg);outline:none}
+.navItem.obra.soltar{outline:2px dashed var(--ok);outline-offset:-2px}
+.escenas td{padding-top:3px;padding-bottom:3px}
+.escenas td.asa,.escenas th.asa{width:18px;padding-right:0;color:var(--muted);cursor:grab;text-align:center}
+.escenas td.tTit{width:30%}
+.escenas input,.escenas select{font:500 12px var(--mono);color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:5px;padding:3px 5px}
+.escenas input:focus,.escenas select:focus{border-color:var(--a);outline:none}
+.escenas select{font-family:var(--sans)}
+.escenas .eT{width:62px}
+.escenas .eN{width:38px;text-align:right}
+.escenas .u{margin-left:3px;color:var(--muted);font-size:11px}
+.escenas td.tNota{width:22%;max-width:0}
+.escenas .eNota{width:100%;font-family:var(--sans)}
+.escenas .mal{color:var(--panic);border-color:var(--panic)}
+.escenas td.dur.mal{color:var(--panic)}
+.escenas tr.soltarArriba td{box-shadow:inset 0 2px 0 var(--ok)}
+.escenas tr.soltarAbajo td{box-shadow:inset 0 -2px 0 var(--ok)}
+.libLoad button[data-quitar]:hover{border-color:var(--panic);color:var(--panic)}
 .keyTag.compat{background:#4ADE8022;border-color:var(--ok);color:var(--ok)}
 .prepPanel.analizando .prepBar{background:linear-gradient(90deg,var(--ctrl) 0 40%,#F5B94255 50%,var(--ctrl) 60%) 0/250% 100%;animation:analizando 1.6s linear infinite}
 @keyframes analizando{to{background-position:-250% 0}}

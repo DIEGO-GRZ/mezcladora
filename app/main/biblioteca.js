@@ -27,7 +27,7 @@ function abrir(carpetaDatos) {
   db.prepare("UPDATE canciones SET stems = 'cola' WHERE stems = 'preparando'").run();
 }
 
-const VERSION = 4; // versión actual del esquema
+const VERSION = 5; // versión actual del esquema
 
 // Cada versión del esquema es un paso; así las bases viejas se actualizan sin perder datos
 function migrar() {
@@ -99,6 +99,33 @@ function migrar() {
       ALTER TABLE canciones ADD COLUMN analisis TEXT;
       ALTER TABLE canciones ADD COLUMN analisis_info TEXT;
       PRAGMA user_version = 4;
+      COMMIT;
+    `);
+  }
+  if (version < 5) {
+    // Teatro: obras con su lista de escenas. Las marcas son de la escena, no de la canción
+    // (la misma canción puede estar en dos escenas con puntos distintos).
+    db.exec(`
+      BEGIN;
+      CREATE TABLE obras (
+        id      INTEGER PRIMARY KEY,
+        nombre  TEXT NOT NULL,
+        creada  INTEGER NOT NULL
+      );
+      CREATE TABLE escenas (
+        id          INTEGER PRIMARY KEY,
+        obra_id     INTEGER NOT NULL REFERENCES obras(id) ON DELETE CASCADE,
+        orden       INTEGER NOT NULL,
+        cancion_id  INTEGER NOT NULL REFERENCES canciones(id) ON DELETE CASCADE,
+        inicio      REAL,                            -- s; NULL = la marca de inicio de la canción (o 0)
+        fin         REAL,                            -- s; NULL = hasta que termine la canción
+        entrada     REAL NOT NULL DEFAULT 3,         -- s de fundido al entrar (0 = de golpe)
+        al_fin      TEXT NOT NULL DEFAULT 'parar',   -- 'parar' | 'siguiente' | 'repetir'
+        volumen     REAL NOT NULL DEFAULT 1,         -- 0..1
+        nota        TEXT NOT NULL DEFAULT ''
+      );
+      CREATE INDEX escenas_obra ON escenas(obra_id, orden);
+      PRAGMA user_version = 5;
       COMMIT;
     `);
   }
@@ -294,6 +321,93 @@ function cancionStems(id) {
   return db.prepare('SELECT id, nombre, tamano, stems FROM canciones WHERE id = ?').get(Number(id)) || null;
 }
 
+// ---------- Obras (teatro) ----------
+const AL_FIN = new Set(['parar', 'siguiente', 'repetir']);
+
+function obras() {
+  return db.prepare(`SELECT o.id, o.nombre, COUNT(e.id) AS escenas FROM obras o LEFT JOIN escenas e ON e.obra_id = o.id
+                     GROUP BY o.id ORDER BY o.nombre COLLATE NOCASE`).all();
+}
+
+// Nombre limpio y no vacío (máx. 80 caracteres)
+const nombreObra = n => String(n ?? '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Obra sin nombre';
+
+function crearObra(nombre, cancionIds = []) {
+  db.exec('BEGIN');
+  try {
+    const id = Number(db.prepare('INSERT INTO obras (nombre, creada) VALUES (?, ?)').run(nombreObra(nombre), Date.now()).lastInsertRowid);
+    agregarEscenasSinTx(id, cancionIds);
+    db.exec('COMMIT');
+    return id;
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
+}
+
+function renombrarObra(id, nombre) {
+  db.prepare('UPDATE obras SET nombre = ? WHERE id = ?').run(nombreObra(nombre), Number(id));
+  return nombreObra(nombre);
+}
+
+function borrarObra(id) {
+  return Number(db.prepare('DELETE FROM obras WHERE id = ?').run(Number(id)).changes) > 0;
+}
+
+function escenas(obraId) {
+  return db.prepare(`SELECT id, cancion_id, inicio, fin, entrada, al_fin, volumen, nota FROM escenas
+                     WHERE obra_id = ? ORDER BY orden, id`).all(Number(obraId));
+}
+
+// Al final de la lista; solo canciones que existen en la biblioteca
+function agregarEscenasSinTx(obraId, cancionIds) {
+  const existe = db.prepare('SELECT 1 FROM canciones WHERE id = ?');
+  let orden = db.prepare('SELECT COALESCE(MAX(orden), -1) AS m FROM escenas WHERE obra_id = ?').get(obraId).m;
+  const poner = db.prepare('INSERT INTO escenas (obra_id, orden, cancion_id) VALUES (?, ?, ?)');
+  let n = 0;
+  for (const cid of cancionIds.map(Number).filter(Number.isFinite)) {
+    if (!existe.get(cid)) continue;
+    poner.run(obraId, ++orden, cid);
+    n++;
+  }
+  return n;
+}
+function agregarEscenas(obraId, cancionIds = []) {
+  obraId = Number(obraId);
+  if (!db.prepare('SELECT 1 FROM obras WHERE id = ?').get(obraId)) return 0;
+  db.exec('BEGIN');
+  try { const n = agregarEscenasSinTx(obraId, cancionIds); db.exec('COMMIT'); return n; }
+  catch (err) { db.exec('ROLLBACK'); throw err; }
+}
+
+// Solo los campos conocidos, con valores dentro de rango; devuelve la escena como quedó
+function editarEscena(id, campos = {}) {
+  const tiempo = v => (v === null || v === '' || v === undefined ? null : Math.max(0, Math.min(24 * 3600, Number(v))));
+  const limpio = {};
+  if ('inicio' in campos) limpio.inicio = tiempo(campos.inicio);
+  if ('fin' in campos) limpio.fin = tiempo(campos.fin);
+  if ('entrada' in campos) limpio.entrada = Math.max(0, Math.min(60, Number(campos.entrada) || 0));
+  if ('al_fin' in campos && AL_FIN.has(campos.al_fin)) limpio.al_fin = campos.al_fin;
+  if ('volumen' in campos) limpio.volumen = Math.max(0, Math.min(1, Number(campos.volumen)));
+  if ('nota' in campos) limpio.nota = String(campos.nota ?? '').slice(0, 300);
+  for (const [k, v] of Object.entries(limpio)) if (typeof v === 'number' && !Number.isFinite(v)) delete limpio[k];
+  const claves = Object.keys(limpio);
+  if (claves.length) {
+    db.prepare(`UPDATE escenas SET ${claves.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).run(...claves.map(k => limpio[k]), Number(id));
+  }
+  return db.prepare('SELECT id, cancion_id, inicio, fin, entrada, al_fin, volumen, nota FROM escenas WHERE id = ?').get(Number(id)) || null;
+}
+
+// ids = todas las escenas de la obra en el nuevo orden
+function ordenarEscenas(obraId, ids = []) {
+  const poner = db.prepare('UPDATE escenas SET orden = ? WHERE id = ? AND obra_id = ?');
+  db.exec('BEGIN');
+  try { ids.forEach((id, i) => poner.run(i, Number(id), Number(obraId))); db.exec('COMMIT'); }
+  catch (err) { db.exec('ROLLBACK'); throw err; }
+  return true;
+}
+
+function quitarEscena(id) {
+  return Number(db.prepare('DELETE FROM escenas WHERE id = ?').run(Number(id)).changes) > 0;
+}
+
 function cerrar() {
   try { db?.close(); } catch {}
   db = null;
@@ -302,5 +416,6 @@ function cerrar() {
 module.exports = {
   abrir, carpetas, agregarCarpeta, canciones, rutaDe, guardarInfo, editarNombre, escanear, cerrar,
   claveStems, ARCHIVO_STEMS, encolarStems, quitarStemsPorClave,
+  obras, crearObra, renombrarObra, borrarObra, escenas, agregarEscenas, editarEscena, ordenarEscenas, quitarEscena,
   siguienteAnalisis, contarAnalisis, guardarAnalisis, marcarAnalisis, siguienteEnCola, contarCola, marcarStems, verificarStems, cancionStems,
 };

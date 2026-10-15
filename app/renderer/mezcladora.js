@@ -983,7 +983,6 @@ const CATEGORIAS = [
   { id: 'audio', nombre: 'Música', filtro: c => c.tipo === 'audio' },
   { id: 'stems', nombre: 'Con stems', filtro: c => c.stems === 'listo' },
   { id: 'listas', nombre: 'Mis listas', pend: 7 },
-  { id: 'escena', nombre: 'Lista de escena', pend: 6 },
   { id: 'efectos', nombre: 'Efectos de sonido', pend: 5 },
 ];
 
@@ -1011,6 +1010,7 @@ async function cargarBiblioteca() {
 // Al buscar se busca en toda la biblioteca, sin importar la carpeta abierta (sigue marcada para volver).
 function filtroActual() {
   if (lib.cat.startsWith('dir:')) return lib.q.trim() ? () => true : c => c._dir === lib.cat;
+  if (lib.cat.startsWith('obra:')) return lib.q.trim() ? () => true : () => false; // la obra tiene su propia tabla (teatro.js)
   return (CATEGORIAS.find(k => k.id === lib.cat && k.filtro) || CATEGORIAS[0]).filtro;
 }
 
@@ -1043,7 +1043,7 @@ function htmlArbol(nodos, nivel = 0) {
       ? `<span class="flecha" data-toggle title="${abierta ? 'Plegar' : 'Desplegar'}">${abierta ? '▾' : '▸'}</span>`
       : '<span class="flecha"></span>';
     const detalle = k.total > k.n ? ` · ${k.total} contando subcarpetas` : '';
-    return `<button class="navItem dir${lib.cat === k.id ? ' on' : ''}" style="--nivel:${nivel}" data-cat="${esc(k.id)}" title="${esc(k.ruta)}\n${k.n} aquí${detalle}">
+    return `<button class="navItem dir${lib.cat === k.id ? ' on' : ''}" data-nivel="${nivel}" data-cat="${esc(k.id)}" title="${esc(k.ruta)}\n${k.n} aquí${detalle}">
         ${flecha}<span class="nm">${esc(k.nombre)}</span><span class="n">${k.n || ''}</span></button>`
       + (abierta ? htmlArbol(hijos, nivel + 1) : '');
   }).join('');
@@ -1104,13 +1104,18 @@ function renderNav() {
     ? `<button class="navItem" disabled title="Llega en la etapa ${k.pend}"><span class="nm">${k.nombre}</span></button>`
     : `<button class="navItem${lib.cat === k.id ? ' on' : ''}" data-cat="${k.id}"><span class="nm">${k.nombre}</span><span class="n">${cuenta(k.filtro)}</span></button>`).join('');
   $('#libFolders').innerHTML = htmlArbol(arbolCarpetas()) || '<div class="muted small">Sin carpetas</div>';
+  // La sangría va por CSSOM: el CSP bloquea los style="..." escritos en el HTML
+  document.querySelectorAll('#libFolders [data-nivel]').forEach(b => b.style.setProperty('--nivel', b.dataset.nivel));
+  if (typeof Teatro !== 'undefined') Teatro.renderNav();
 }
 
 function renderBiblioteca() {
   renderNav();
   const total = lib.canciones.length, n = lib.vista.length;
-  const enTodo = lib.q.trim() && lib.cat.startsWith('dir:') ? ' · en toda la biblioteca' : '';
+  const enTodo = lib.q.trim() && /^(dir|obra):/.test(lib.cat) ? ' · en toda la biblioteca' : '';
   $('#prepCarpeta').hidden = !(lib.cat.startsWith('dir:') && !lib.q.trim() && prep.disponible);
+  $('#crearObra').hidden = !(lib.cat.startsWith('dir:') && !lib.q.trim());
+  if (typeof Teatro !== 'undefined' && Teatro.render()) return; // obra abierta: su tabla de escenas
   $('#libCount').textContent = !total ? '' : n === total ? `${total} archivos` : `${n} de ${total}${enTodo}`;
   const tbody = $('#libRows');
   if (!n) {
@@ -1311,6 +1316,7 @@ function avisarMusica() {
 }
 
 function moverSeleccion(delta) {
+  if (Teatro.abierta()) return Teatro.moverSel(delta);
   const n = lib.vista.length;
   if (!n) return;
   $(`#libRows tr[data-i="${lib.sel}"]`)?.classList.remove('sel');
@@ -1325,6 +1331,7 @@ function moverSeleccion(delta) {
 }
 
 function cargarSeleccion(id) {
+  if (Teatro.abierta()) return Teatro.cargar(id);
   const c = lib.vista[lib.sel];
   if (!c) return toast(lib.canciones.length ? 'No hay ninguna canción seleccionada' : 'La biblioteca está vacía');
   if (loadTrack(decks[id], c)) { toast(`Deck ${id}: ${tituloDe(c)}`); renderBiblioteca(); }
@@ -1406,6 +1413,9 @@ $('.libNav').addEventListener('click', e => {
   const b = e.target.closest('[data-cat]');
   if (!b) return;
   const id = b.dataset.cat;
+  if (id.startsWith('obra:')) {
+    return Teatro.abrir(Number(id.slice(5))).then(() => { filtrarBiblioteca(); $('.libWrap').scrollTop = 0; });
+  }
   // La flecha solo despliega o pliega; el nombre abre la carpeta (y la despliega para ver sus subcarpetas)
   if (e.target.closest('[data-toggle]')) {
     if (!lib.abiertas.delete(id)) lib.abiertas.add(id);

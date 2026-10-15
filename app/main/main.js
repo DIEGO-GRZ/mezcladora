@@ -106,6 +106,17 @@ La mezcladora funciona igual cargando canciones por arrastre.`);
   });
   ipcMain.handle('biblioteca:guardarInfo', (_e, id, info) => conBiblioteca(() => biblioteca.guardarInfo(id, info || {}), null));
   ipcMain.handle('biblioteca:editarNombre', (_e, id, datos) => conBiblioteca(() => biblioteca.editarNombre(id, datos), null));
+  // Teatro: obras y sus escenas
+  const lista = v => (Array.isArray(v) ? v : []);
+  ipcMain.handle('obras:lista', () => conBiblioteca(() => biblioteca.obras(), []));
+  ipcMain.handle('obras:crear', (_e, nombre, ids) => conBiblioteca(() => biblioteca.crearObra(nombre, lista(ids)), null));
+  ipcMain.handle('obras:renombrar', (_e, id, nombre) => conBiblioteca(() => biblioteca.renombrarObra(id, nombre), null));
+  ipcMain.handle('obras:borrar', (_e, id) => conBiblioteca(() => biblioteca.borrarObra(id), false));
+  ipcMain.handle('obras:escenas', (_e, id) => conBiblioteca(() => biblioteca.escenas(id), null));
+  ipcMain.handle('obras:agregar', (_e, id, ids) => conBiblioteca(() => biblioteca.agregarEscenas(id, lista(ids)), 0));
+  ipcMain.handle('obras:editarEscena', (_e, id, campos) => conBiblioteca(() => biblioteca.editarEscena(id, campos || {}), null));
+  ipcMain.handle('obras:ordenar', (_e, id, ids) => conBiblioteca(() => biblioteca.ordenarEscenas(id, lista(ids)), false));
+  ipcMain.handle('obras:quitarEscena', (_e, id) => conBiblioteca(() => biblioteca.quitarEscena(id), false));
 
   // Preparador de stems (Python en segundo plano)
   preparador.iniciar({
