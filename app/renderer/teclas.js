@@ -13,7 +13,7 @@ const Teclas = (() => {
     { id: 'back', nombre: '−5 s', repetible: true },
     { id: 'fwd', nombre: '+5 s', repetible: true },
     { id: 'loop', nombre: 'Loop de 4 tiempos', pend: 4 },
-    { id: 'sync', nombre: 'Sync', pend: 3 },
+    { id: 'sync', nombre: 'Sync' },
     { id: 'fx', nombre: 'Efecto', pend: 5 },
     { id: 'stemVoz', nombre: 'Stem voz' },
     { id: 'stemMel', nombre: 'Stem melodía' },

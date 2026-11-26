@@ -493,7 +493,7 @@ function deckHTML(id) {
   </div>
   <div class="row8">
     ${bot(id, 'play', '▶ Play')}${bot(id, 'cue', 'Audíf.')}${bot(id, 'mark', 'Marcar')}${bot(id, 'tomark', 'Inicio')}
-    ${bot(id, 'back', '−5 s')}${bot(id, 'fwd', '+5 s')}${bot(id, 'loop', 'Loop 4', 4)}${bot(id, 'sync', 'Sync', 3)}
+    ${bot(id, 'back', '−5 s')}${bot(id, 'fwd', '+5 s')}${bot(id, 'loop', 'Loop 4', 4)}${bot(id, 'sync', 'Sync')}
   </div>
   <div class="row8 stems">
     ${bot(id, 'stemVoz', 'Voz')}${bot(id, 'stemMel', 'Melodía')}${bot(id, 'stemBajo', 'Bajo')}${bot(id, 'stemBat', 'Batería')}
@@ -554,6 +554,7 @@ function createDeck(id) {
   el.addEventListener('click', alClic);
   $('.headBtn', fcol).addEventListener('click', alClic);
   $('.bar', el).addEventListener('click', e => {
+    terminarFase(d);
     if (!d.file || !isFinite(audio.duration)) return;
     const r = e.currentTarget.getBoundingClientRect();
     audio.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * audio.duration;
@@ -562,8 +563,8 @@ function createDeck(id) {
   d.tempo = 0;
   d.keylock = store.get(`cfg:keylock:${id}`, true);
   d.ui.tempo = $('.tempo', el); d.ui.tempoVal = $('.tempoVal', el);
-  d.ui.tempo.addEventListener('input', e => setTempo(d, e.target.value / 1000));
-  d.ui.tempo.addEventListener('dblclick', () => setTempo(d, 0));
+  d.ui.tempo.addEventListener('input', e => { terminarFase(d); setTempo(d, e.target.value / 1000); });
+  d.ui.tempo.addEventListener('dblclick', () => { terminarFase(d); setTempo(d, 0); });
   aplicarTempo(d);
   ['play', 'pause', 'ended'].forEach(ev => audio.addEventListener(ev, () => { updatePlayBtn(d); renderDeckState(d); avisarMusica(); revisarTonoAlAire(); }));
   audio.addEventListener('durationchange', () => renderMark(d));
@@ -602,6 +603,8 @@ function cargarEnDeck(d, m, opciones = {}) {
     if (m.blob) URL.revokeObjectURL(m.url);
     return false;
   }
+  terminarFase(d);
+  Object.values(decks).forEach(x => { if (x.fase?.o === d) terminarFase(x); }); // su referencia cambia
   d.audio.pause();
   if (d.url && d.urlBlob) URL.revokeObjectURL(d.url);
   const myLoad = ++d.loadId;
@@ -650,9 +653,10 @@ function deckAction(d, act) {
     // En modo Teatro, con una escena cargada en el deck: Inicio y Fin de la escena (teatro.js)
     case 'mark': if (!Teatro.marcarDeck(d, 'inicio')) setMark(d); break;
     case 'clearMark': if (!Teatro.marcarDeck(d, 'fin')) clearMark(d); break;
-    case 'tomark': if (needTrack(d)) d.audio.currentTime = d.mark ?? 0; break;
-    case 'back': if (needTrack(d)) d.audio.currentTime = Math.max(0, d.audio.currentTime - 5); break;
-    case 'fwd': if (needTrack(d)) d.audio.currentTime = Math.min(d.audio.duration || 0, d.audio.currentTime + 5); break;
+    case 'tomark': terminarFase(d); if (needTrack(d)) d.audio.currentTime = d.mark ?? 0; break;
+    case 'back': terminarFase(d); if (needTrack(d)) d.audio.currentTime = Math.max(0, d.audio.currentTime - 5); break;
+    case 'fwd': terminarFase(d); if (needTrack(d)) d.audio.currentTime = Math.min(d.audio.duration || 0, d.audio.currentTime + 5); break;
+    case 'sync': syncDeck(d); break;
     case 'stemVoz': case 'stemMel': case 'stemBajo': case 'stemBat':
     case 'acapella': case 'instru': case 'kick': case 'hihat': accionStem(d, act); break;
     case 'keylock':
@@ -669,10 +673,12 @@ function deckAction(d, act) {
 // Keylock: el navegador estira el tiempo sin cambiar el tono (preservesPitch).
 // El original manda; los stems copian su velocidad y encima aplican su pequeña corrección de sincronía.
 const TEMPO_MAX = 0.16, TEMPO_PASO = 0.005;
-const ritmo = d => 1 + (d.tempo || 0);
+const ritmoBase = d => 1 + (d.tempo || 0);                 // la velocidad elegida (barra)
+const ritmo = d => ritmoBase(d) * (d.faseFactor || 1);    // la que suena: + el ajuste fino del Sync
 
 function setTempo(d, t) {
-  d.tempo = Math.round(Math.max(-TEMPO_MAX, Math.min(TEMPO_MAX, Number(t) || 0)) * 1000) / 1000;
+  // Precisión fina (0.001 %): el Sync necesita igualar el BPM casi exacto para que los pulsos no se separen
+  d.tempo = Math.round(Math.max(-TEMPO_MAX, Math.min(TEMPO_MAX, Number(t) || 0)) * 1e5) / 1e5;
   aplicarTempo(d);
 }
 function moverTempoTodos(paso) {
@@ -681,14 +687,17 @@ function moverTempoTodos(paso) {
   if (ds.some(d => Math.abs(d.tempo + paso) > TEMPO_MAX + 1e-9)) return toast(`Velocidad al límite (±${TEMPO_MAX * 100} %)`);
   ds.forEach(d => setTempo(d, d.tempo + paso));
 }
-function aplicarTempo(d) {
+function aplicarRitmo(d) {
   const r = ritmo(d), a = d.audio;
-  a.defaultPlaybackRate = r; // al cargar otra canción el navegador vuelve a este valor
+  a.defaultPlaybackRate = ritmoBase(d); // al cargar otra canción el navegador vuelve a este valor
   a.playbackRate = r;
-  a.preservesPitch = d.keylock;
+  a.preservesPitch = d.keylock && !d.toqueSimple;
   // Stems: sin cambio de velocidad las correcciones son mínimas y van sin estirar el tiempo (sin artefactos)
-  d.stemsEl.preservesPitch = d.keylock && d.tempo !== 0;
+  d.stemsEl.preservesPitch = d.keylock && r !== 1 && !d.toqueSimple;
   d.stemsEl.playbackRate = r; // sincronizarStems sigue corrigiendo alrededor de esta velocidad
+}
+function aplicarTempo(d) {
+  aplicarRitmo(d);
   d.ui.tempo.value = Math.round(d.tempo * 1000);
   d.ui.tempoVal.textContent = `${d.tempo > 0 ? '+' : ''}${(d.tempo * 100).toFixed(1)} %`;
   d.ui.tempoVal.classList.toggle('cambiado', d.tempo !== 0);
@@ -696,6 +705,135 @@ function aplicarTempo(d) {
   kl.classList.toggle('on', d.keylock);
   kl.title = `Keylock ${d.keylock ? 'encendido: se conserva el tono' : 'apagado: más rápido = más agudo'} (clic para cambiar)`;
   if (d.libId != null) renderBpmDeck(d);
+}
+
+// ---------- Sync ----------
+// Sync en un deck = ese deck se iguala al otro: misma velocidad (entiende medio y doble tiempo) y, si los dos
+// suenan, sus pulsos caen juntos. Fuera del aire se salta al pulso; al aire no se salta (se oiría): se acerca
+// acelerando o frenando un poco (hasta ±3 %). Lo que el salto no deja exacto (el original tarda un instante en
+// volver a sonar) se termina de ajustar igual.
+// Después queda enganchado (botón encendido): Chrome no respeta con exactitud velocidades muy cercanas a la
+// normal (±0.1 % la deja igual), así que con el mismo BPM en pantalla los pulsos se separarían ~1 ms por
+// segundo. Enganchado, si se separan más de 8 ms se da un toque de ±0.5 % justo el tiempo que hace falta.
+// Ojo (medido comparando lo que suena en los dos decks): a velocidad normal (o a menos de ~0.1 %) Chrome no
+// estira el audio, y al empezar a estirarlo con keylock el sonido se atrasa ~22 ms de verdad. Entre velocidades
+// ya estiradas, o sin keylock, no pasa. Por eso, a velocidad normal el toque va sin keylock (0.5 % un par de
+// segundos ≈ 9 centésimas de semitono: no se nota). Además currentTime tarda en asentarse tras un cambio:
+// el toque se calcula de antemano y se espera 1 s antes de volver a medir.
+// Se suelta al mover su velocidad, saltar en cualquiera de los dos decks, pausar, cargar o presionar Sync otra vez.
+const FASE_TOL = 0.004;        // s: pulsos "juntos" (4 ms no se distinguen)
+const FASE_SALTO = 0.03;       // s: más que esto fuera del aire = otro salto (con el retraso medido descontado)
+const FASE_AJUSTE_MAX = 0.03;  // ±3 % de velocidad como máximo al acercarse
+const FASE_MANT_DISPARO = 0.008, FASE_TOQUE = 0.005, FASE_TOQUE_MAX_S = 4; // enganchado
+const FASE_PASO = 0.0025;      // los toques van en pasos de 0.25 % (los más chicos Chrome no los aplica bien)
+
+// Posición que se oye (s de la canción): un video entrega su audio ~1 cuadro después de su currentTime
+const tiempoOido = d => d.audio.currentTime + (d.isVideo ? (d.stemsUrl ? (d.stOff || 0) : -0.035) : 0);
+
+function syncDeck(d) {
+  if (!needTrack(d)) return;
+  if (d.fase) return terminarFase(d, `Sync ${d.id} suelto`);
+  const o = Object.values(decks).find(x => x !== d);
+  if (!o.file) return toast(`Sync: el deck ${o.id} está vacío`);
+  if (!d.bpm) return toast(`Sync: el deck ${d.id} todavía no tiene BPM (falta analizarlo)`);
+  if (!o.bpm) return toast(`Sync: el deck ${o.id} todavía no tiene BPM (falta analizarlo)`);
+  const bpmO = o.bpm * ritmoBase(o);
+  // k = pulsos de este deck por cada pulso del otro; se elige el que menos cambia la velocidad
+  const op = [1, 2, 0.5].map(k => ({ k, t: (bpmO * k) / d.bpm - 1 })).sort((x, y) => Math.abs(x.t) - Math.abs(y.t))[0];
+  if (Math.abs(op.t) > TEMPO_MAX + 1e-9)
+    return toast(`Sync: haría falta ${op.t > 0 ? '+' : ''}${(op.t * 100).toFixed(1)} % de velocidad (el máximo es ±${TEMPO_MAX * 100} %)`);
+  terminarFase(o); // si el otro estaba enganchado a este, se suelta (no se persiguen entre los dos)
+  setTempo(d, op.t);
+  const extra = op.k === 2 ? ' (doble tiempo)' : op.k === 0.5 ? ' (medio tiempo)' : '';
+  const bpmTxt = `${(bpmO * op.k).toFixed(1)} BPM${extra}`;
+  if (d.primerBeat == null || o.primerBeat == null) return toast(`Sync ${d.id}: ${bpmTxt}. Sin rejilla de pulsos para cuadrarlos`);
+  if (d.audio.paused || o.audio.paused) return toast(`Sync ${d.id}: ${bpmTxt}. Para cuadrar los pulsos, presiona Sync con los dos sonando`);
+  const alAire = isOnAir(d);
+  d.fase = { o, k: op.k, alAire, mantener: false, saltos: 0, compensa: 0, err: null, n: 0, calma: 0, bien: 0,
+    hasta: performance.now() + (alAire ? 15000 : 6000) };
+  $('[data-act=sync]', d.el).classList.add('on');
+  vigilarFase();
+  if (!alAire) saltarAFase(d);
+  toast(`Sync ${d.id}: ${bpmTxt}, cuadrando pulsos${alAire ? ' poco a poco (está al aire)' : ''}…`);
+}
+// Desfase en pulsos de este deck, de -0.5 a 0.5 (positivo = este deck va adelantado)
+function desfasePulsos(d) {
+  const { o, k } = d.fase;
+  const pd = ((tiempoOido(d) - d.primerBeat) * d.bpm) / 60;
+  const po = (((tiempoOido(o) - o.primerBeat) * o.bpm) / 60) * k;
+  let x = (pd - po) % 1;
+  if (x < 0) x += 1;
+  return x >= 0.5 ? x - 1 : x;
+}
+function saltarAFase(d) {
+  const f = d.fase;
+  f.saltos++; f.err = null; f.n = 0; f.calma = performance.now() + 300;
+  d.audio.currentTime = Math.max(0, d.audio.currentTime - (desfasePulsos(d) * 60) / d.bpm + f.compensa);
+}
+// Tras cambiar la velocidad, currentTime tarda en asentarse: se vuelve a medir desde cero en 1 s
+function esperarReloj(f, ahora) { f.calma = ahora + 1000; f.err = null; f.n = 0; }
+function ponerFactor(d, fac) {
+  if (fac !== (d.faseFactor || 1)) { d.faseFactor = fac; aplicarRitmo(d); }
+}
+// Cada 20 ms mientras haya un Sync en curso o enganchado. Con temporizador y no en el dibujo de cada cuadro:
+// el dibujo se detiene si la ventana está minimizada o tapada, y el Sync debe seguir.
+let relojFase = null;
+function vigilarFase() {
+  if (relojFase) return;
+  relojFase = setInterval(() => {
+    const activos = Object.values(decks).filter(d => d.fase);
+    if (!activos.length) { clearInterval(relojFase); relojFase = null; return; }
+    activos.forEach(ajustarFase);
+  }, 20);
+}
+function ajustarFase(d) {
+  const f = d.fase;
+  if (!f) return;
+  const a = d.audio, o = f.o, oa = o.audio, ahora = performance.now();
+  if (a.paused || oa.paused || !o.file) return terminarFase(d);
+  if (f.toqueHasta) {                                      // toque en curso: no se mide hasta que termine y se asiente
+    if (ahora < f.toqueHasta) return;
+    f.toqueHasta = 0; ponerFactor(d, 1); d.toqueSimple = false; return esperarReloj(f, ahora);
+  }
+  if (f.mantener) {
+    // Un salto o un cambio de velocidad hecho a mano: se suelta en vez de perseguirlo
+    if (a.seeking || oa.seeking) return terminarFase(d, `Sync ${d.id} suelto (hubo un salto)`);
+    if (Math.abs(d.bpm * ritmoBase(d) - o.bpm * ritmoBase(o) * f.k) > 0.05) return terminarFase(d, `Sync ${d.id} suelto (cambió la velocidad)`);
+  }
+  if (a.seeking || oa.seeking || a.readyState < 3 || oa.readyState < 3) { f.calma = ahora + 300; return; }
+  if (ahora < f.calma) return;
+  const x = (desfasePulsos(d) * 60) / d.bpm;              // s de la canción
+  f.err = f.err == null ? x : f.err * 0.8 + x * 0.2;      // suavizado: currentTime trae algo de ruido
+  if (++f.n < 10) return;
+  if (f.mantener) {
+    if (Math.abs(f.err) <= FASE_MANT_DISPARO) return;
+    // Toque: ±0.5 % el tiempo justo para recuperar el desfase (s de canción ÷ s de canción que gana por segundo)
+    const dur = Math.min(FASE_TOQUE_MAX_S, Math.abs(f.err) / (ritmoBase(d) * FASE_TOQUE));
+    d.toqueSimple = Math.abs(ritmoBase(d) - 1) < 0.003;
+    ponerFactor(d, 1 - Math.sign(f.err) * FASE_TOQUE);
+    f.toqueHasta = ahora + dur * 1000;
+    return;
+  }
+  // Cuadrado = se mantiene dentro de la tolerancia ~⅓ s seguido (el suavizado va un poco atrasado)
+  f.bien = Math.abs(f.err) < FASE_TOL ? f.bien + 1 : 0;
+  if (f.bien >= 20 || ahora > f.hasta) {
+    f.mantener = true; ponerFactor(d, 1); esperarReloj(f, ahora);
+    return toast(f.bien >= 20 ? `Sync ${d.id}: pulsos cuadrados ✓ (enganchado mientras suenen los dos)`
+      : `Sync ${d.id}: enganchado; los pulsos siguen acercándose (${Math.round(Math.abs(f.err) * 1000)} ms)`);
+  }
+  if (!f.alAire && Math.abs(f.err) > FASE_SALTO && f.saltos < 3) {
+    f.compensa -= f.err;                                   // lo que tardó en volver a sonar, se adelanta
+    return saltarAFase(d);
+  }
+  ponerFactor(d, Math.round((1 - Math.max(-FASE_AJUSTE_MAX, Math.min(FASE_AJUSTE_MAX, f.err * 1.5))) / FASE_PASO) * FASE_PASO);
+}
+function terminarFase(d, msg) {
+  if (!d.fase) return;
+  d.fase = null;
+  $('[data-act=sync]', d.el).classList.remove('on');
+  ponerFactor(d, 1);
+  if (d.toqueSimple) { d.toqueSimple = false; aplicarRitmo(d); }
+  if (msg) toast(msg);
 }
 
 // Tecla de una función que todavía no existe: avisa en qué etapa llega, sin hacer nada más
@@ -1200,7 +1338,7 @@ function renderBpmDeck(d) {
   const c = d.libId != null ? lib.canciones.find(x => x.id === d.libId) : null;
   d.bpm = c?.bpm || null; d.camelot = c?.camelot || null; d.tono = c?.tono || null; d.primerBeat = c?.primer_beat ?? null;
   const b = $('.bpm', d.el), k = $('.keyTag', d.el);
-  const real = d.bpm ? d.bpm * ritmo(d) : null; // BPM que suena, con la velocidad del deck
+  const real = d.bpm ? d.bpm * ritmoBase(d) : null; // BPM que suena, con la velocidad del deck
   b.textContent = real ? real.toFixed(1) : '—';
   b.classList.toggle('na', !d.bpm);
   const otro = Object.values(decks).find(x => x !== d && isOnAir(x) && x.camelot);
