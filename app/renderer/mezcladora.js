@@ -54,6 +54,10 @@ function initAudio() {
   }
 
   Object.values(decks).forEach(connectDeck);
+  // Looper (loop sin huecos): mientras carga, el sonido pasa directo
+  ctx.audioWorklet.addModule('looper.js')
+    .then(() => Object.values(decks).forEach(conectarLooper))
+    .catch(() => toast('No se pudo cargar el looper: el loop no estará disponible'));
   applyCrossfader();
   applyOutputs();
 }
@@ -67,7 +71,17 @@ function connectDeck(d) {
   d.pre = ctx.createGain();
   d.origGain = ctx.createGain();
   crearGrafoRespaldo(d);
-  d.src.connect(d.fb.entrada);
+  // Paso por el looper: 10 canales = original (0-1) + stems (2-9). Sin looper todavía, directo.
+  d.lpEntrada = ctx.createChannelMerger(10);
+  d.lpSalida = ctx.createChannelSplitter(10);
+  d.lpEntrada.connect(d.lpSalida);
+  const orig2 = ctx.createGain(); // un archivo mono se reparte a los dos lados antes de separar canales
+  orig2.channelCount = 2; orig2.channelCountMode = 'explicit'; orig2.channelInterpretation = 'speakers';
+  const so = ctx.createChannelSplitter(2), mo = ctx.createChannelMerger(2);
+  d.src.connect(orig2).connect(so);
+  so.connect(d.lpEntrada, 0, 0); so.connect(d.lpEntrada, 1, 1);
+  d.lpSalida.connect(mo, 0, 0); d.lpSalida.connect(mo, 1, 1);
+  mo.connect(d.fb.entrada);
   d.fb.salida.connect(d.origGain).connect(d.pre);
   d.pre.connect(d.volGain).connect(d.xfGain).connect(masterGain);
   d.analyser = ctx.createAnalyser(); d.analyser.fftSize = 1024;
@@ -179,6 +193,15 @@ function dibujarFranja(d) {
       g.fillRect(x, 0, Math.max(1, dpr), k % 4 === 0 ? h : h * 0.25);
     }
   }
+  // Zona del loop
+  if (d.loop) {
+    const x0 = Math.round(centro + (d.loop.b0 - d.audio.currentTime) * pps), x1 = Math.round(x0 + d.loop.largo * pps);
+    g.fillStyle = 'rgba(74,222,128,.14)';
+    g.fillRect(Math.max(0, x0), 0, Math.min(w, x1) - Math.max(0, x0), h);
+    g.fillStyle = '#4ADE80';
+    if (x0 >= 0 && x0 < w) g.fillRect(x0, 0, 2 * dpr, h);
+    if (x1 >= 0 && x1 < w) g.fillRect(x1 - 2 * dpr, 0, 2 * dpr, h);
+  }
   // Marca de inicio; sin marca, la sugerida (punteada)
   if (d.mark != null) {
     const x = Math.round(centro + (d.mark - d.audio.currentTime) * pps);
@@ -221,7 +244,11 @@ const FUNDIDO_STEMS = 0.02; // s: cambio sin clics
 function crearGrafoStems(d) {
   d.stemSrc = ctx.createMediaElementSource(d.stemsEl);
   const sp = ctx.createChannelSplitter(8);
-  d.stemSrc.connect(sp);
+  // Por el looper (canales 2-9), así el loop repite también los stems y sus botones siguen funcionando
+  const s8 = ctx.createChannelSplitter(8), m8 = ctx.createChannelMerger(8);
+  d.stemSrc.connect(s8);
+  for (let c = 0; c < 8; c++) { s8.connect(d.lpEntrada, c, c + 2); d.lpSalida.connect(m8, c + 2, c); }
+  m8.connect(sp);
   const estereo = (izq, der) => { const m = ctx.createChannelMerger(2); sp.connect(m, izq, 0); sp.connect(m, der, 1); return m; };
   const g = () => ctx.createGain();
   // Filtros Linkwitz-Riley de 4.º orden (dos Butterworth en cascada): las bandas suman plano
@@ -412,6 +439,7 @@ correlador.onmessage = ({ data: { id, retraso, confianza } }) => {
 };
 function medirDesfase(d) {
   if (d.stConfirmado >= 2 || !d.anO || d.stIntentos > 20) return;
+  if (d.loop || performance.now() < (d.loopHasta || 0)) return; // el loop repite: no se puede comparar con el original
   const ahora = performance.now();
   // Solo a velocidad normal: el desfase guardado por canción se mide sin estirar el tiempo
   if (ahora < (d.proxMedida || 0) || d.tempo || Math.abs(d.stemsEl.playbackRate - 1) > 0.002) return;
@@ -503,7 +531,7 @@ function deckHTML(id) {
   <div class="drop">Arrastra aquí una canción de la biblioteca o de una carpeta, o haz clic para elegir un archivo</div>
   <input type="file" accept="audio/*,video/*,.mkv,.mov" hidden>
   <div>
-    <div class="bar"><canvas class="ovw"></canvas><div class="fill"></div><div class="mark"></div><div class="markSug"></div><div class="markFin"></div><div class="cuesBar"></div><div class="head"></div></div>
+    <div class="bar"><canvas class="ovw"></canvas><div class="fill"></div><div class="mark"></div><div class="markSug"></div><div class="markFin"></div><div class="loopZona"></div><div class="cuesBar"></div><div class="head"></div></div>
     <div class="times">
       <span class="mono cur">0:00</span>
       <span class="markinfo"></span>
@@ -512,7 +540,7 @@ function deckHTML(id) {
   </div>
   <div class="row8">
     ${bot(id, 'play', '▶ Play')}${bot(id, 'cue', 'Audíf.')}${bot(id, 'mark', 'Marcar')}${bot(id, 'tomark', 'Inicio')}
-    ${bot(id, 'back', '−5 s')}${bot(id, 'fwd', '+5 s')}${bot(id, 'loop', 'Loop 4', 4)}${bot(id, 'sync', 'Sync')}
+    ${bot(id, 'back', '−5 s')}${bot(id, 'fwd', '+5 s')}${bot(id, 'loop', 'Loop 4')}${bot(id, 'sync', 'Sync')}
   </div>
   <div class="row8 stems">
     ${bot(id, 'stemVoz', 'Voz')}${bot(id, 'stemMel', 'Melodía')}${bot(id, 'stemBajo', 'Bajo')}${bot(id, 'stemBat', 'Batería')}
@@ -581,7 +609,7 @@ function createDeck(id) {
   el.addEventListener('click', alClic);
   $('.headBtn', fcol).addEventListener('click', alClic);
   $('.bar', el).addEventListener('click', e => {
-    terminarFase(d);
+    terminarFase(d); cortarLoop(d);
     if (!d.file || !isFinite(audio.duration)) return;
     const r = e.currentTarget.getBoundingClientRect();
     audio.currentTime = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * audio.duration;
@@ -591,8 +619,13 @@ function createDeck(id) {
   d.keylock = store.get(`cfg:keylock:${id}`, true);
   d.ui.tempo = $('.tempo', el); d.ui.tempoVal = $('.tempoVal', el);
   d.ui.cuesBar = $('.cuesBar', el); d.cues = {};
-  d.ui.tempo.addEventListener('input', e => { terminarFase(d); setTempo(d, e.target.value / 1000); });
-  d.ui.tempo.addEventListener('dblclick', () => { terminarFase(d); setTempo(d, 0); });
+  d.ui.loopZona = $('.loopZona', el);
+  d.loopLargo = LARGOS_LOOP.includes(store.get(`cfg:loopLargo:${id}`, 4)) ? store.get(`cfg:loopLargo:${id}`, 4) : 4;
+  renderLoop(d);
+  // Desde cuándo lo grabado por el looper corresponde a lo que suena (antes hubo un salto o una pausa)
+  ['playing', 'seeked'].forEach(ev => audio.addEventListener(ev, () => { if (ctx) d.lpVivoDesde = ctx.currentTime + 0.05; }));
+  d.ui.tempo.addEventListener('input', e => { terminarFase(d); cortarLoop(d); setTempo(d, e.target.value / 1000); });
+  d.ui.tempo.addEventListener('dblclick', () => { terminarFase(d); cortarLoop(d); setTempo(d, 0); });
   aplicarTempo(d);
   ['play', 'pause', 'ended'].forEach(ev => audio.addEventListener(ev, () => { updatePlayBtn(d); renderDeckState(d); avisarMusica(); revisarTonoAlAire(); }));
   audio.addEventListener('durationchange', () => { renderMark(d); renderCues(d); });
@@ -632,6 +665,7 @@ function cargarEnDeck(d, m, opciones = {}) {
     return false;
   }
   terminarFase(d);
+  cortarLoop(d);
   Object.values(decks).forEach(x => { if (x.fase?.o === d) terminarFase(x); }); // su referencia cambia
   d.audio.pause();
   if (d.url && d.urlBlob) URL.revokeObjectURL(d.url);
@@ -686,10 +720,12 @@ function deckAction(d, act) {
       if (d.file && d.mark == null && d.sugerida != null) aceptarSugerencia(d); else setMark(d);
       break;
     case 'clearMark': if (!Teatro.marcarDeck(d, 'fin')) clearMark(d); break;
-    case 'tomark': terminarFase(d); if (needTrack(d)) d.audio.currentTime = d.mark ?? 0; break;
-    case 'back': terminarFase(d); if (needTrack(d)) d.audio.currentTime = Math.max(0, d.audio.currentTime - 5); break;
-    case 'fwd': terminarFase(d); if (needTrack(d)) d.audio.currentTime = Math.min(d.audio.duration || 0, d.audio.currentTime + 5); break;
+    case 'tomark': terminarFase(d); cortarLoop(d); if (needTrack(d)) d.audio.currentTime = d.mark ?? 0; break;
+    case 'back': terminarFase(d); cortarLoop(d); if (needTrack(d)) d.audio.currentTime = Math.max(0, d.audio.currentTime - 5); break;
+    case 'fwd': terminarFase(d); cortarLoop(d); if (needTrack(d)) d.audio.currentTime = Math.min(d.audio.duration || 0, d.audio.currentTime + 5); break;
     case 'sync': syncDeck(d); break;
+    case 'loop': if (!d.loop) entrarLoop(d); else salirLoop(d); break;
+    case 'loopLen': cambiarLargoLoop(d); break;
     case 'cue1': case 'cue2': case 'cue3': case 'cue4': hotCue(d, Number(act.slice(3))); break;
     case 'saveCue1': case 'saveCue2': case 'saveCue3': case 'saveCue4': guardarHotCue(d, Number(act.slice(7))); break;
     case 'stemVoz': case 'stemMel': case 'stemBajo': case 'stemBat':
@@ -720,6 +756,7 @@ function moverTempoTodos(paso) {
   const ds = Object.values(decks);
   // Si uno ya está en el tope, los dos se quedan donde están (así no se desempatan)
   if (ds.some(d => Math.abs(d.tempo + paso) > TEMPO_MAX + 1e-9)) return toast(`Velocidad al límite (±${TEMPO_MAX * 100} %)`);
+  ds.forEach(cortarLoop); // lo grabado en el loop no cambia de velocidad
   ds.forEach(d => setTempo(d, d.tempo + paso));
 }
 function aplicarRitmo(d) {
@@ -763,11 +800,12 @@ const FASE_MANT_DISPARO = 0.008, FASE_TOQUE = 0.005, FASE_TOQUE_MAX_S = 4; // en
 const FASE_PASO = 0.0025;      // los toques van en pasos de 0.25 % (los más chicos Chrome no los aplica bien)
 
 // Posición que se oye (s de la canción): un video entrega su audio ~1 cuadro después de su currentTime
-const tiempoOido = d => d.audio.currentTime + (d.isVideo ? (d.stemsUrl ? (d.stOff || 0) : -0.035) : 0);
+const tiempoOido = d => (d.loop?.aceptado ? posLoop(d, ctx.currentTime) : d.audio.currentTime + (d.isVideo ? (d.stemsUrl ? (d.stOff || 0) : -0.035) : 0));
 
 function syncDeck(d) {
   if (!needTrack(d)) return;
   if (d.fase) return terminarFase(d, `Sync ${d.id} suelto`);
+  cortarLoop(d);
   const o = Object.values(decks).find(x => x !== d);
   if (!o.file) return toast(`Sync: el deck ${o.id} está vacío`);
   if (!d.bpm) return toast(`Sync: el deck ${d.id} todavía no tiene BPM (falta analizarlo)`);
@@ -832,10 +870,10 @@ function ajustarFase(d) {
   }
   if (f.mantener) {
     // Un salto o un cambio de velocidad hecho a mano: se suelta en vez de perseguirlo
-    if (a.seeking || oa.seeking) return terminarFase(d, `Sync ${d.id} suelto (hubo un salto)`);
+    if (a.seeking || (oa.seeking && !o.loop)) return terminarFase(d, `Sync ${d.id} suelto (hubo un salto)`);
     if (Math.abs(d.bpm * ritmoBase(d) - o.bpm * ritmoBase(o) * f.k) > 0.05) return terminarFase(d, `Sync ${d.id} suelto (cambió la velocidad)`);
   }
-  if (a.seeking || oa.seeking || a.readyState < 3 || oa.readyState < 3) { f.calma = ahora + 300; return; }
+  if (a.seeking || ((oa.seeking || oa.readyState < 3) && !o.loop) || a.readyState < 3) { f.calma = ahora + 300; return; }
   if (ahora < f.calma) return;
   const x = (desfasePulsos(d) * 60) / d.bpm;              // s de la canción
   f.err = f.err == null ? x : f.err * 0.8 + x * 0.2;      // suavizado: currentTime trae algo de ruido
@@ -869,6 +907,220 @@ function terminarFase(d, msg) {
   ponerFactor(d, 1);
   if (d.toqueSimple) { d.toqueSimple = false; aplicarRitmo(d); }
   if (msg) toast(msg);
+}
+
+// ---------- Loop ----------
+// El sonido del loop lo hace el looper (looper.js, dentro del motor de audio): graba siempre lo último que sonó
+// del deck y repite el tramo con precisión de muestra. Saltar con el reproductor dejaría huecos (en un video,
+// 80-170 ms de silencio en cada vuelta, medido) y el loop se iría saliendo del ritmo.
+// - Empieza en el golpe más cercano y dura d.loopLargo tiempos (Shift: 1 → 2 → 4 → 8 → 16).
+// - Mientras repite, el reproductor (silenciado por el looper) regresa al inicio en cada vuelta: así la imagen
+//   de un video también se repite, y el reproductor no se va hasta el final de la canción.
+// - Para salir sin perder el compás, el reproductor se mantiene cuadrado con el loop midiendo con el audio mismo
+//   (el reloj de Chrome no sirve justo después de un salto: medido, a veces se equivoca por 70 ms o más).
+//   Ver salirLoop más abajo.
+// - Saltar (−5/+5, inicio, cue, clic en la barra), pausar, cambiar la velocidad o cargar otra canción lo corta.
+const LARGOS_LOOP = [1, 2, 4, 8, 16];
+const LOOP_SEG = 20; // segundos que guarda el looper
+const offsetVideo = d => (d.isVideo ? (d.stemsUrl ? (d.stOff || 0) : -0.035) : 0);
+const posElemento = d => d.audio.currentTime + offsetVideo(d);
+
+function conectarLooper(d) {
+  try {
+    d.looper = new AudioWorkletNode(ctx, 'looper', {
+      numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [10],
+      channelCount: 10, channelCountMode: 'explicit', channelInterpretation: 'discrete',
+      processorOptions: { segundos: LOOP_SEG },
+    });
+  } catch { d.looper = null; return; }
+  d.lpEntrada.disconnect(d.lpSalida);
+  d.lpEntrada.connect(d.looper).connect(d.lpSalida);
+  d.looper.port.onmessage = e => alLooper(d, e.data || {});
+}
+
+// Posición (s de canción) que suena en el instante t del motor de audio mientras hay loop
+function posLoop(d, t) {
+  const l = d.loop;
+  const p = t < l.origenCtx ? t - (l.origenCtx - l.L) : (t - l.origenCtx) % l.L;
+  return l.b0 + p * l.r;
+}
+
+function entrarLoop(d) {
+  if (!needTrack(d)) return;
+  if (!d.looper) return toast('El loop no está disponible (el motor de audio no cargó el looper)');
+  if (d.audio.paused) return toast(`Loop ${d.id}: dale play primero`);
+  if (!d.bpm || d.primerBeat == null) return toast(`Loop ${d.id}: falta el BPM de la canción (por analizar)`);
+  terminarFase(d);
+  const r = ritmo(d), p = 60 / d.bpm, largo = d.loopLargo * p, L = largo / r;
+  if (L > LOOP_SEG - 2) return toast(`Loop ${d.id}: ${d.loopLargo} tiempos es muy largo a este BPM (Shift elige otro largo)`);
+  const t = ctx.currentTime, pos = posElemento(d);
+  let b0 = d.primerBeat + Math.round((pos - d.primerBeat) / p) * p;
+  let ini = t + (b0 - pos) / r;
+  // Antes del último play o salto no está grabado lo que corresponde: se empieza en el golpe siguiente
+  while (ini < (d.lpVivoDesde || 0) + 0.02) { b0 += p; ini += p / r; }
+  const fin = ini + L, id = (d.loopId = (d.loopId || 0) + 1);
+  d.loop = { id, b0, largo, L, r, origenCtx: fin, proxVuelta: fin, aceptado: false, est: 'esperando', alineadoEn: 0 };
+  d.looper.port.postMessage({ cmd: 'loop', id, ini: Math.round(ini * ctx.sampleRate), fin: Math.round(fin * ctx.sampleRate) });
+  vigilarLoops();
+  renderLoop(d);
+}
+
+function alLooper(d, m) {
+  const l = d.loop, sr = ctx.sampleRate;
+  // A velocidad normal, los ajustes del reproductor (silenciado) van sin keylock: entrar y salir del estirado de
+  // Chrome mueve su retraso un rato después (medido) y la medida quedaría vieja. Probado: con keylock, o
+  // devolviéndolo antes de salir, la mayoría de las salidas de un video no logran cuadrar. Se devuelve al final.
+  if (m.ev === 'aceptado' && l && m.id === l.id) {
+    l.aceptado = true;
+    d.toqueSimple = Math.abs(ritmoBase(d) - 1) < 0.003;
+  }
+  else if (m.ev === 'rechazado' && l && m.id === l.id) {
+    d.loop = null; renderLoop(d);
+    toast(`Loop ${d.id}: no se pudo empezar aquí; inténtalo otra vez`);
+  } else if (m.ev === 'medida') {
+    alMedidaLoop(d, m);
+  } else if (m.ev === 'largo' && l) {
+    l.origenCtx = m.origen / sr; l.L = m.L / sr; l.largo = l.L * l.r;
+    const t = ctx.currentTime;
+    l.proxVuelta = t < l.origenCtx ? l.origenCtx : l.origenCtx + (Math.floor((t - l.origenCtx) / l.L) + 1) * l.L;
+    renderLoop(d);
+  }
+}
+
+// Mientras el loop repite, el reproductor (silenciado) se mantiene cuadrado con él: en cada vuelta salta al inicio
+// (descontando lo que tarda en arrancar, que se aprende), el looper mide con el audio mismo cuánto quedó corrido
+// y se corrige con la velocidad (hasta ±10 %: no se oye) o con otro salto. Así, al pedir salir normalmente ya está
+// cuadrado y el cambio es inmediato; si no, el looper sale solo en cuanto la medida da ≤ 4 ms.
+function salirLoop(d) {
+  const l = d.loop;
+  if (!l || l.saliendo) return;
+  // Aún en la primera vuelta: lo que suena es la canción misma, no hay nada que cuadrar
+  if (!l.aceptado || ctx.currentTime < l.origenCtx - 0.01) return cortarLoop(d);
+  l.saliendo = { hasta: performance.now() + 6000 };
+  // Cuadrado hace poco y sin vuelta de por medio: se sale ya (el desfase crece ~1 ms/s como mucho)
+  if (l.alineadoEn && performance.now() - l.alineadoEn < 1500 && l.est === 'asentando' && stemsListosParaSalir(d)) {
+    return conmutarLoop(d, false);
+  }
+  if (l.est === 'asentando') l.calma = Math.min(l.calma, performance.now() + 50);
+  renderLoop(d);
+}
+// Cuánto tarda el reproductor en volver a sonar tras un salto (se aprende con cada medida)
+const retrasoDe = d => (d.retrasoSalto ??= { audio: 0.03, video: 0.15 })[d.isVideo ? 'video' : 'audio'];
+function aprenderRetraso(d, segundos) {
+  const k = d.isVideo ? 'video' : 'audio';
+  retrasoDe(d);
+  d.retrasoSalto[k] = Math.min(0.6, Math.max(0, d.retrasoSalto[k] + segundos));
+}
+function saltarAlLoop(d) {
+  const l = d.loop;
+  // Tras un salto el reproductor todavía suelta un poco de lo de antes (medido): se espera más, y un video más
+  l.alineadoEn = 0; l.previa = null; l.esperaVuelta = false;
+  l.est = 'asentando'; l.calma = performance.now() + (d.isVideo ? 450 : 300);
+  if ((d.faseFactor || 1) !== 1) { d.faseFactor = 1; aplicarRitmo(d); }
+  d.audio.currentTime = Math.max(0, posLoop(d, ctx.currentTime + retrasoDe(d)) - offsetVideo(d));
+}
+// Los stems (si se están usando) también deben estar en su lugar antes de devolver el sonido
+const stemsListosParaSalir = d => !d.stemsUrl || d.origGain.gain.value > 0.5
+  || (!d.stemsEl.paused && d.stemsEl.readyState >= 2 && performance.now() > (d.calmaHasta || 0) && Math.abs(d.desvio || 0) < 0.01);
+
+function cuidarLoop(d) {
+  const l = d.loop;
+  if (!l) return;
+  const a = d.audio, t = ctx.currentTime, ahora = performance.now();
+  if (a.paused) return cortarLoop(d); // en pausa no debe seguir sonando el loop
+  if (!l.aceptado) return;
+  // Cada vuelta: el reproductor regresa al inicio (la imagen se repite y no se sale de lo grabado)
+  if (t >= l.proxVuelta) {
+    l.proxVuelta = l.origenCtx + (Math.floor((t - l.origenCtx) / l.L) + 1) * l.L;
+    if (!a.seeking) saltarAlLoop(d);
+  }
+  if (l.saliendo && ahora > l.saliendo.hasta) return conmutarLoop(d, true);
+  if (l.est === 'tocando') {
+    if (ahora < l.toqueHasta) return;
+    d.faseFactor = 1; aplicarRitmo(d);
+    l.est = 'asentando'; l.calma = ahora + 150; l.previa = null;
+    return;
+  }
+  if (l.est !== 'asentando') return; // 'midiendo': espera la respuesta del looper
+  if (a.seeking || a.readyState < 3 || (l.saliendo && !stemsListosParaSalir(d))) { l.calma = ahora + 150; return; }
+  if (ahora < l.calma) return;
+  if ((l.alineadoEn && !l.saliendo) || l.esperaVuelta) return; // ya cuadrado, o la corrección va en la siguiente vuelta
+  l.est = 'midiendo';
+  d.looper.port.postMessage({ cmd: 'medir', umbral: l.saliendo ? 4 : null, id: (l.medId = (l.medId || 0) + 1) });
+}
+
+// Respuesta del looper: cuánto está corrido el reproductor respecto del loop (ms > 0 = adelantado)
+function alMedidaLoop(d, m) {
+  const l = d.loop;
+  if (!l || m.id !== l.medId) return;
+  if (m.salio) return finLoop(d); // el looper ya devolvió el sonido (estaba a ≤ 4 ms)
+  l.est = 'asentando'; l.calma = performance.now() + 60;
+  if (m.sinDatos || !(m.calidad > 0.6)) return;
+  const err = m.ms / 1000; // s de reloj (el loop suena a la velocidad del deck)
+  if (Math.abs(err) <= 0.004) { l.alineadoEn = performance.now(); return; }
+  // Solo se corrige con dos medidas seguidas que coinciden (una sola puede venir de lo que quedaba antes del salto)
+  if (!l.previa || Math.abs(l.previa - err) > 0.005) { l.previa = err; return; }
+  l.previa = null;
+  aprenderRetraso(d, -err * 0.7); // adelantado = saltó de más
+  if (Math.abs(err) > 0.15) return saltarAlLoop(d);
+  // Acercarlo con la velocidad (silenciado: no se oye), hasta ±10 %, el tiempo justo, si cabe antes de la vuelta
+  const c = Math.min(0.1, Math.max(0.02, Math.abs(err) / 0.5));
+  const dur = Math.abs(err) / (l.r * c);
+  if (l.proxVuelta - ctx.currentTime < dur + 0.4) { l.esperaVuelta = true; return; } // en la siguiente vuelta, ya aprendido
+  d.faseFactor = 1 - Math.sign(err) * c; aplicarRitmo(d);
+  l.est = 'tocando'; l.toqueHasta = performance.now() + dur * 1000;
+}
+function conmutarLoop(d, forzado) {
+  d.looper.port.postMessage({ cmd: 'salir', en: Math.round((ctx.currentTime + 0.01) * ctx.sampleRate) });
+  finLoop(d);
+  if (forzado) toast(`Loop ${d.id}: salí sin poder cuadrar del todo`);
+}
+// Corta ya (saltos, pausa, carga): el looper devuelve lo de vivo con un fundido de 5 ms
+function cortarLoop(d) {
+  if (!d.loop) return;
+  d.looper?.port.postMessage({ cmd: 'cortar' });
+  finLoop(d);
+}
+function finLoop(d) {
+  d.loop = null;
+  d.lpVivoDesde = ctx.currentTime + 0.05;
+  d.loopHasta = performance.now() + 2000; // no medir el desfase de stems justo después
+  if ((d.faseFactor || 1) !== 1 || d.toqueSimple) { d.faseFactor = 1; d.toqueSimple = false; aplicarRitmo(d); }
+  renderLoop(d);
+}
+
+function cambiarLargoLoop(d) {
+  const nuevo = LARGOS_LOOP[(LARGOS_LOOP.indexOf(d.loopLargo) + 1) % LARGOS_LOOP.length];
+  d.loopLargo = nuevo;
+  store.set(`cfg:loopLargo:${d.id}`, nuevo);
+  const l = d.loop;
+  if (l && l.aceptado && !l.saliendo) {
+    const largo = (nuevo * 60) / d.bpm;
+    if (largo < l.largo - 1e-6) d.looper.port.postMessage({ cmd: 'largo', L: Math.round((largo / l.r) * ctx.sampleRate) });
+    else toast(`Loop ${d.id}: ${nuevo} tiempos desde el próximo loop (el que suena no se puede alargar)`);
+  } else toast(`Loop ${d.id}: ${nuevo} tiempo${nuevo > 1 ? 's' : ''}`);
+  renderLoop(d);
+}
+
+function renderLoop(d) {
+  const b = $('[data-act=loop]', d.el), l = d.loop;
+  b.classList.toggle('on', !!l);
+  b.firstElementChild.textContent = l?.saliendo ? 'Saliendo…' : `Loop ${l ? Math.round(l.largo * d.bpm / 60) : d.loopLargo}`;
+  b.title = l ? 'Loop sonando · otra vez = salir sin perder el compás'
+    : `Loop de ${d.loopLargo} tiempos desde el golpe más cercano · ${Teclas.etiqueta(`${d.id}.loopLen`)} cambia el largo`;
+  const z = d.ui.loopZona, dur = d.audio.duration;
+  z.style.display = l && isFinite(dur) && dur > 0 ? 'block' : 'none';
+  if (l && isFinite(dur) && dur > 0) { z.style.left = `${(l.b0 / dur) * 100}%`; z.style.width = `${(l.largo / dur) * 100}%`; }
+}
+
+let relojLoops = null;
+function vigilarLoops() {
+  if (relojLoops) return;
+  relojLoops = setInterval(() => {
+    const activos = Object.values(decks).filter(d => d.loop);
+    if (!activos.length) { clearInterval(relojLoops); relojLoops = null; return; }
+    activos.forEach(cuidarLoop);
+  }, 20);
 }
 
 // ---------- Hot cues ----------
@@ -915,6 +1167,7 @@ function hotCue(d, n) {
   const t = d.cues[n];
   if (t == null) return guardarHotCue(d, n);
   terminarFase(d);
+  cortarLoop(d);
   d.audio.currentTime = t; // en pausa se queda en pausa
 }
 function borrarHotCue(d, n) {

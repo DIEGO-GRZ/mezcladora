@@ -12,7 +12,8 @@ const Teclas = (() => {
     { id: 'tomark', nombre: 'Ir al inicio marcado' },
     { id: 'back', nombre: '−5 s', repetible: true },
     { id: 'fwd', nombre: '+5 s', repetible: true },
-    { id: 'loop', nombre: 'Loop de 4 tiempos', pend: 4 },
+    { id: 'loop', nombre: 'Loop (entrar / salir)' },
+    { id: 'loopLen', nombre: 'Largo del loop (1-2-4-8-16 tiempos)' },
     { id: 'sync', nombre: 'Sync' },
     { id: 'fx', nombre: 'Efecto', pend: 5 },
     { id: 'stemVoz', nombre: 'Stem voz' },
@@ -100,7 +101,7 @@ const Teclas = (() => {
       [`${d}.play`]: k(c(t.play)), [`${d}.cue`]: k(c(t.cue)),
       [`${d}.mark`]: k(c(t.mark)), [`${d}.clearMark`]: k(c(t.mark), true),
       [`${d}.tomark`]: k(c(t.tomark)), [`${d}.back`]: k(c(t.back)), [`${d}.fwd`]: k(c(t.fwd)),
-      [`${d}.loop`]: k(c(t.loop)), [`${d}.sync`]: k(c(t.sync)), [`${d}.fx`]: k(c(t.fx)),
+      [`${d}.loop`]: k(c(t.loop)), [`${d}.loopLen`]: k(c(t.loop), true), [`${d}.sync`]: k(c(t.sync)), [`${d}.fx`]: k(c(t.fx)),
     };
     ['stemVoz', 'stemMel', 'stemBajo', 'stemBat'].forEach((s, i) => { r[`${d}.${s}`] = k(c(t.stems[i])); });
     ['acapella', 'instru', 'kick', 'hihat'].forEach((s, i) => { r[`${d}.${s}`] = k(c(t.stems[i]), true); });
@@ -188,7 +189,7 @@ const Teclas = (() => {
   // ---------- Parejas con Shift ----------
   // La acción con Shift va siempre en la misma tecla que su base: al mover la base, se mueve también
   const PARES = {
-    mark: 'clearMark', stemVoz: 'acapella', stemMel: 'instru', stemBajo: 'kick', stemBat: 'hihat',
+    mark: 'clearMark', loop: 'loopLen', stemVoz: 'acapella', stemMel: 'instru', stemBajo: 'kick', stemBat: 'hihat',
     cue1: 'saveCue1', cue2: 'saveCue2', cue3: 'saveCue3', cue4: 'saveCue4',
     trans: 'cut', xfLeft: 'xfLeftBig', xfRight: 'xfRightBig', loadA: 'loadB', prep: 'prepUrg',
   };
