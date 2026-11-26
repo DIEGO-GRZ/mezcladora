@@ -342,14 +342,14 @@ function programarEscaneo(ms) {
   esperaEscaneo = setTimeout(() => escanearYAvisar(true), ms);
 }
 // Revisa las carpetas; si algo cambió avisa a la interfaz (salvo cuando ella misma lo pidió) y despierta al
-// preparador para que analice lo nuevo
+// preparador para que analice lo nuevo y le prepare los stems
 async function escanearYAvisar(avisarInterfaz) {
   const r = await conBiblioteca(() => biblioteca.escanear(), null);
   if (!r) return null;
   if (avisarInterfaz && (r.nuevas || r.movidas || r.faltan || r.volvieron)) avisar('biblioteca:cambio', r);
   if (r.copiando) programarEscaneo(4000); // hay archivos copiándose: se revisan cuando terminen
   vigilarCarpetas();                      // por si apareció o desapareció una carpeta
-  preparador.bombear();
+  preparador.encolarAutomaticas();        // lo nuevo entra a la cola de stems (y se despierta al preparador)
   return r;
 }
 

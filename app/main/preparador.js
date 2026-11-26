@@ -162,10 +162,10 @@ function alEvento(e) {
   avisarEstado();
 }
 
-// Manda el siguiente trabajo si no hay nada en curso. Primero los stems (los pidió el usuario; los urgentes
-// adelante), después el análisis de la biblioteca. Con música sonando no se separa nada normal (Demucs usa
-// la GPU y mucha RAM), pero sí se analiza: son unos segundos de CPU por canción, con prioridad baja, y así
-// una canción nueva tiene BPM y tono enseguida. Lo urgente sí se separa con música.
+// Manda el siguiente trabajo si no hay nada en curso. Orden: stems urgentes, análisis (segundos por canción:
+// así una canción nueva tiene BPM y tono enseguida aunque haya una cola larga de stems), stems normales.
+// Con música sonando no se separa nada normal (Demucs usa la GPU y mucha RAM), pero sí se analiza: es CPU con
+// prioridad baja. Lo urgente sí se separa con música.
 function bombear() {
   clearTimeout(temporizadorApagado);
   if (!cfg) return;
@@ -182,7 +182,8 @@ function bombear() {
     }
     return;
   }
-  if (musica && !siguiente?.urgente) siguiente = null; // con música, los stems normales esperan
+  // Stems normales: esperan si hay música o si hay algo por analizar
+  if (siguiente && !siguiente.urgente && (musica || analizar)) siguiente = null;
   if (!siguiente && !analizar) {
     // Nada que hacer: apagar Python al rato para liberar memoria
     if (proc) temporizadorApagado = setTimeout(detener, APAGAR_TRAS_MS);
@@ -225,19 +226,29 @@ function encolar(ids, urgente = false) {
   return n;
 }
 
+// Pone en la cola toda canción sin stems (ver biblioteca.encolarAutomaticas) y avisa a la interfaz
+function encolarAutomaticas() {
+  if (!cfg || !disponible()) return 0;
+  let n = 0;
+  try { n = biblioteca.encolarAutomaticas(); } catch (err) { console.error(err); }
+  if (n) cfg.avisar('biblioteca:cambio', { encoladas: n });
+  bombear();
+  return n;
+}
+
 // Quita de la cola, o cancela si es la que se está preparando
 function cancelar(id) {
   id = Number(id);
   if (actual && actual.id === id) {
     enviar({ cmd: 'cancelar', id });
-    biblioteca.marcarStems(id, null);
-    avisarCancion(id, null);
+    biblioteca.marcarStems(id, 'no'); // cancelada a mano: no vuelve a entrar sola a la cola
+    avisarCancion(id, 'no');
     return true;
   }
   const c = biblioteca.cancionStems(id);
   if (c?.stems === 'cola') {
-    biblioteca.marcarStems(id, null);
-    avisarCancion(id, null);
+    biblioteca.marcarStems(id, 'no');
+    avisarCancion(id, 'no');
     avisarEstado();
     return true;
   }
@@ -274,4 +285,4 @@ function usarCarpetaStems(nueva) {
   fs.mkdirSync(nueva, { recursive: true });
 }
 
-module.exports = { iniciar, estado, encolar, cancelar, alCambiarMusica, detener, ocupado, usarCarpetaStems, bombear };
+module.exports = { iniciar, estado, encolar, cancelar, alCambiarMusica, detener, ocupado, usarCarpetaStems, bombear, encolarAutomaticas };

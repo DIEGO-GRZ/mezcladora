@@ -334,7 +334,7 @@ const BASE_URGENTE = -1e13;
 function encolarStems(ids, urgente = false) {
   const poner = db.prepare(`UPDATE canciones SET stems = 'cola', stems_info = NULL, stems_orden = ?
                             WHERE id = ? AND falta = 0
-                              AND (stems IS NULL OR stems = 'error' OR (? AND stems = 'cola' AND stems_orden >= 0))`);
+                              AND (stems IS NULL OR stems IN ('error', 'no') OR (? AND stems = 'cola' AND stems_orden >= 0))`);
   let n = 0;
   db.exec('BEGIN');
   try {
@@ -343,6 +343,15 @@ function encolarStems(ids, urgente = false) {
     db.exec('COMMIT');
   } catch (err) { db.exec('ROLLBACK'); throw err; }
   return n;
+}
+
+// Automático (decidido por Diego): toda canción sin stems entra sola a la cola, las agregadas más recientemente
+// primero, detrás de las que se pidieron a mano. No entran las que dieron error ni las marcadas 'no'
+// (se canceló o se liberó su espacio a mano: solo se vuelven a preparar si se piden).
+const BASE_AUTOMATICA = 1e13; // stems_orden = BASE - agregada: mayor que cualquier pedido a mano (Date.now())
+function encolarAutomaticas() {
+  return Number(db.prepare(`UPDATE canciones SET stems = 'cola', stems_info = NULL, stems_orden = ? - agregada
+                            WHERE falta = 0 AND stems IS NULL`).run(BASE_AUTOMATICA).changes);
 }
 
 function siguienteEnCola() {
@@ -360,7 +369,8 @@ function marcarStems(id, estado, info = null) {
     .run(estado, info == null ? null : JSON.stringify(info), Number(id));
 }
 
-// Si borraron la carpeta de stems a mano, la canción vuelve a "sin preparar"
+// Si su carpeta de stems ya no está (se borró por fuera de la app), la canción vuelve a "sin preparar"
+// y entra sola a la cola otra vez
 function verificarStems(carpetaStems) {
   const listos = db.prepare("SELECT id, nombre, tamano FROM canciones WHERE stems = 'listo'").all();
   const quitar = db.prepare('UPDATE canciones SET stems = NULL, stems_info = NULL WHERE id = ?');
@@ -391,9 +401,10 @@ function marcarAnalisis(id, estado, info = null) {
     .run(estado, info == null ? null : JSON.stringify(info), Number(id));
 }
 
-// Tras borrar una carpeta de stems: sus canciones vuelven a "sin preparar"
+// Tras borrar una carpeta de stems ("Liberar espacio"): sus canciones quedan "sin preparar" y no se vuelven a
+// preparar solas ('no'), si no liberar espacio no serviría de nada
 function quitarStemsPorClave(clave) {
-  const quitar = db.prepare("UPDATE canciones SET stems = NULL, stems_info = NULL WHERE id = ? AND stems IN ('listo', 'error')");
+  const quitar = db.prepare("UPDATE canciones SET stems = 'no', stems_info = NULL WHERE id = ? AND stems IN ('listo', 'error')");
   for (const c of db.prepare('SELECT id, nombre, tamano FROM canciones WHERE stems IS NOT NULL').all()) {
     if (claveStems(c.nombre, c.tamano) === clave) quitar.run(c.id);
   }
@@ -497,7 +508,7 @@ function cerrar() {
 
 module.exports = {
   abrir, carpetas, agregarCarpeta, canciones, rutaDe, guardarInfo, editarNombre, escanear, cerrar,
-  claveStems, ARCHIVO_STEMS, encolarStems, quitarStemsPorClave,
+  claveStems, ARCHIVO_STEMS, encolarStems, encolarAutomaticas, quitarStemsPorClave,
   obras, crearObra, renombrarObra, borrarObra, escenas, agregarEscenas, editarEscena, ordenarEscenas, quitarEscena,
   siguienteAnalisis, contarAnalisis, guardarAnalisis, marcarAnalisis, siguienteEnCola, contarCola, marcarStems, verificarStems, cancionStems,
 };

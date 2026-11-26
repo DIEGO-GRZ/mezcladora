@@ -1235,6 +1235,7 @@ const textoCambios = r => [
   r.movidas && `${r.movidas} movida${r.movidas > 1 ? 's' : ''} o renombrada${r.movidas > 1 ? 's' : ''} (conservan sus datos)`,
   r.volvieron && `${r.volvieron} ${r.volvieron > 1 ? 'volvieron' : 'volvió'}`,
   r.faltan && `${r.faltan} ya no ${r.faltan > 1 ? 'están' : 'está'} en su carpeta`,
+  r.encoladas && `${r.encoladas} en cola para preparar stems (se preparan con la música parada)`,
 ].filter(Boolean).join(' · ');
 
 // El vigilante avisa que cambió algo en las carpetas (archivos nuevos, movidos o borrados en el Explorador)
@@ -1423,7 +1424,7 @@ async function prepararCarpeta() {
   if (!lib.cat.startsWith('dir:')) return;
   if (!prep.disponible) return toast('El preparador de stems no está instalado (falta preparador/.venv)');
   const canciones = lib.canciones.filter(c => c._dir === lib.cat);
-  const pendientes = canciones.filter(c => !c.falta && (!c.stems || c.stems === 'error'));
+  const pendientes = canciones.filter(c => !c.falta && (!c.stems || c.stems === 'error' || c.stems === 'no'));
   const nombre = $('#libFolders .navItem.on .nm')?.textContent || 'esta carpeta';
   if (!pendientes.length) {
     return toast(canciones.length ? `Todas las canciones de ${nombre} ya tienen stems o están en la cola` : `${nombre} no tiene canciones sueltas`);
