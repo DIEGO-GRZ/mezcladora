@@ -24,8 +24,8 @@ const Teclas = (() => {
     { id: 'kick', nombre: 'Kick' },
     { id: 'hihat', nombre: 'HiHat' },
     ...[1, 2, 3, 4].flatMap(n => [
-      { id: `cue${n}`, nombre: `Hot cue ${n}`, pend: 4 },
-      { id: `saveCue${n}`, nombre: `Guardar hot cue ${n}`, pend: 4 },
+      { id: `cue${n}`, nombre: `Hot cue ${n}` },
+      { id: `saveCue${n}`, nombre: `Guardar hot cue ${n}` },
     ]),
   ];
 

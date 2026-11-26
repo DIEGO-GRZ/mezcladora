@@ -108,6 +108,11 @@ La mezcladora funciona igual cargando canciones por arrastre.`);
   });
   ipcMain.handle('biblioteca:guardarInfo', (_e, id, info) => conBiblioteca(() => biblioteca.guardarInfo(id, info || {}), null));
   ipcMain.handle('biblioteca:editarNombre', (_e, id, datos) => conBiblioteca(() => biblioteca.editarNombre(id, datos), null));
+  // Marca de inicio y hot cues (etapa 4)
+  ipcMain.handle('biblioteca:guardarMarca', (_e, id, t) => conBiblioteca(() => biblioteca.guardarMarca(id, t), false));
+  ipcMain.handle('biblioteca:importarMarcas', (_e, lista) => conBiblioteca(() => biblioteca.importarMarcas(lista), null));
+  ipcMain.handle('biblioteca:cues', (_e, id) => conBiblioteca(() => biblioteca.cues(id), []));
+  ipcMain.handle('biblioteca:guardarCue', (_e, id, n, t) => conBiblioteca(() => biblioteca.guardarCue(id, n, t), false));
   // Teatro: obras y sus escenas
   const lista = v => (Array.isArray(v) ? v : []);
   ipcMain.handle('obras:lista', () => conBiblioteca(() => biblioteca.obras(), []));

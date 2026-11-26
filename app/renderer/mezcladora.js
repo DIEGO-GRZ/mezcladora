@@ -183,7 +183,19 @@ function dibujarFranja(d) {
   if (d.mark != null) {
     const x = Math.round(centro + (d.mark - d.audio.currentTime) * pps);
     if (x >= 0 && x < w) { g.fillStyle = '#F5B942'; g.fillRect(x - dpr, 0, 2 * dpr, h); }
-  } else if (d.sugerida != null) {
+  }
+  for (const [n, t] of Object.entries(d.cues || {})) {
+    const x = Math.round(centro + (t - d.audio.currentTime) * pps);
+    if (x < -12 * dpr || x >= w) continue;
+    g.fillStyle = '#E9ECF1';
+    g.fillRect(x, 0, Math.max(1, dpr), h);
+    g.fillRect(x, 0, 9 * dpr, 11 * dpr);
+    g.fillStyle = '#0D0F12';
+    g.font = `500 ${9 * dpr}px "JetBrains Mono", monospace`;
+    g.textBaseline = 'top';
+    g.fillText(n, x + 2 * dpr, 1.5 * dpr);
+  }
+  if (d.mark == null && d.sugerida != null) {
     const x = Math.round(centro + (d.sugerida - d.audio.currentTime) * pps);
     if (x >= 0 && x < w) {
       g.fillStyle = 'rgba(245,185,66,.8)';
@@ -491,7 +503,7 @@ function deckHTML(id) {
   <div class="drop">Arrastra aquí una canción de la biblioteca o de una carpeta, o haz clic para elegir un archivo</div>
   <input type="file" accept="audio/*,video/*,.mkv,.mov" hidden>
   <div>
-    <div class="bar"><canvas class="ovw"></canvas><div class="fill"></div><div class="mark"></div><div class="markSug"></div><div class="markFin"></div><div class="head"></div></div>
+    <div class="bar"><canvas class="ovw"></canvas><div class="fill"></div><div class="mark"></div><div class="markSug"></div><div class="markFin"></div><div class="cuesBar"></div><div class="head"></div></div>
     <div class="times">
       <span class="mono cur">0:00</span>
       <span class="markinfo"></span>
@@ -507,7 +519,7 @@ function deckHTML(id) {
     ${bot(id, 'acapella', 'Acapella')}${bot(id, 'instru', 'Instru.')}${bot(id, 'kick', 'Kick')}${bot(id, 'hihat', 'HiHat')}
   </div>
   <div class="row5">
-    ${[1, 2, 3, 4].map(n => bot(id, `cue${n}`, `Cue ${n}`, 4)).join('')}${bot(id, 'fx', 'Eco ▾', 5)}
+    ${[1, 2, 3, 4].map(n => bot(id, `cue${n}`, `Cue ${n}`)).join('')}${bot(id, 'fx', 'Eco ▾', 5)}
   </div>`;
 }
 
@@ -555,9 +567,17 @@ function createDeck(id) {
   const alClic = e => {
     const b = e.target.closest('button[data-act]');
     if (!b || b.disabled) return;
-    const act = b.dataset.act === 'mark' && e.shiftKey ? 'clearMark' : b.dataset.act;
+    let act = b.dataset.act;
+    if (e.shiftKey && act === 'mark') act = 'clearMark';
+    else if (e.shiftKey && /^cue\d$/.test(act)) act = `saveCue${act.slice(3)}`;
     deckAction(d, act);
   };
+  el.addEventListener('contextmenu', e => {
+    const m = /^cue(\d)$/.exec(e.target.closest('button[data-act]')?.dataset.act || '');
+    if (!m) return;
+    e.preventDefault();
+    borrarHotCue(d, Number(m[1]));
+  });
   el.addEventListener('click', alClic);
   $('.headBtn', fcol).addEventListener('click', alClic);
   $('.bar', el).addEventListener('click', e => {
@@ -570,11 +590,12 @@ function createDeck(id) {
   d.tempo = 0;
   d.keylock = store.get(`cfg:keylock:${id}`, true);
   d.ui.tempo = $('.tempo', el); d.ui.tempoVal = $('.tempoVal', el);
+  d.ui.cuesBar = $('.cuesBar', el); d.cues = {};
   d.ui.tempo.addEventListener('input', e => { terminarFase(d); setTempo(d, e.target.value / 1000); });
   d.ui.tempo.addEventListener('dblclick', () => { terminarFase(d); setTempo(d, 0); });
   aplicarTempo(d);
   ['play', 'pause', 'ended'].forEach(ev => audio.addEventListener(ev, () => { updatePlayBtn(d); renderDeckState(d); avisarMusica(); revisarTonoAlAire(); }));
-  audio.addEventListener('durationchange', () => renderMark(d));
+  audio.addEventListener('durationchange', () => { renderMark(d); renderCues(d); });
   ['play', 'playing', 'pause', 'seeking', 'ended'].forEach(ev => audio.addEventListener(ev, () => seguirOriginal(d, ev)));
   stemsEl.addEventListener('error', () => { if (d.stemsUrl) { toast(`Deck ${id}: no se pudieron leer los stems`); d.stemsUrl = null; aplicarStems(d); renderStems(d); } });
   reiniciarStems(d);
@@ -618,7 +639,8 @@ function cargarEnDeck(d, m, opciones = {}) {
   const file = d.file = { name: m.name, size: m.size };
   d.key = `mark:${file.name}|${file.size}`;
   d.url = m.url; d.urlBlob = !!m.blob; d.libId = m.libId ?? null;
-  d.mark = store.get(d.key, null);
+  const cLib = m.libId != null ? lib.canciones.find(x => x.id === m.libId) : null;
+  d.mark = cLib ? (cLib.marca ?? null) : store.get(d.key, null);
   reiniciarStems(d);
   d.stemsUrl = '__cambio__'; // fuerza a prepararStemsDeck a actualizar
   prepararStemsDeck(d, m.libId != null ? lib.canciones.find(x => x.id === m.libId) : null);
@@ -636,7 +658,8 @@ function cargarEnDeck(d, m, opciones = {}) {
   $('.sub', d.el).textContent = m.artista || '';
   d.el.classList.add('loaded');
   renderMark(d); updatePlayBtn(d); renderBadge(d); renderDeckState(d); renderStemsTag(d); renderBpmDeck(d);
-  cargarOnda(d, m.libId != null ? lib.canciones.find(x => x.id === m.libId) : null);
+  cargarOnda(d, cLib);
+  cargarCues(d);
   return true;
 }
 function renderBadge(d) {
@@ -667,6 +690,8 @@ function deckAction(d, act) {
     case 'back': terminarFase(d); if (needTrack(d)) d.audio.currentTime = Math.max(0, d.audio.currentTime - 5); break;
     case 'fwd': terminarFase(d); if (needTrack(d)) d.audio.currentTime = Math.min(d.audio.duration || 0, d.audio.currentTime + 5); break;
     case 'sync': syncDeck(d); break;
+    case 'cue1': case 'cue2': case 'cue3': case 'cue4': hotCue(d, Number(act.slice(3))); break;
+    case 'saveCue1': case 'saveCue2': case 'saveCue3': case 'saveCue4': guardarHotCue(d, Number(act.slice(7))); break;
     case 'stemVoz': case 'stemMel': case 'stemBajo': case 'stemBat':
     case 'acapella': case 'instru': case 'kick': case 'hihat': accionStem(d, act); break;
     case 'keylock':
@@ -846,6 +871,83 @@ function terminarFase(d, msg) {
   if (msg) toast(msg);
 }
 
+// ---------- Hot cues ----------
+// 4 por deck. Un toque en uno vacío lo guarda donde va la canción (cuadrado al pulso más cercano si hay
+// rejilla); en uno guardado salta (en pausa se queda en pausa). Shift lo vuelve a guardar; clic derecho lo borra.
+// Canciones de la biblioteca: en SQLite (sobreviven a mover o renombrar el archivo). Sueltas: en localStorage.
+const N_CUES = 4;
+const claveCuesLocal = d => `cues:${d.file.name}|${d.file.size}`;
+async function cargarCues(d) {
+  const carga = d.loadId;
+  d.cues = {};
+  renderCues(d);
+  if (!d.file) return;
+  let lista = [];
+  if (d.libId != null) { try { lista = (await window.mezcladora.biblioteca.cues(d.libId)) || []; } catch { toast('No se pudieron leer los hot cues'); } }
+  else lista = store.get(claveCuesLocal(d), []);
+  if (carga !== d.loadId) return; // mientras tanto se cargó otra canción
+  for (const c of Array.isArray(lista) ? lista : []) if (c.n >= 1 && c.n <= N_CUES && Number.isFinite(c.tiempo)) d.cues[c.n] = c.tiempo;
+  renderCues(d);
+}
+function persistirCue(d, n) {
+  const t = d.cues[n] ?? null;
+  if (d.libId != null) {
+    window.mezcladora.biblioteca.guardarCue(d.libId, n, t)
+      .then(ok => { if (!ok) toast(`Deck ${d.id}: no se pudo guardar el cue ${n}`); })
+      .catch(() => toast(`Deck ${d.id}: no se pudo guardar el cue ${n}`));
+  } else store.set(claveCuesLocal(d), Object.entries(d.cues).map(([k, tiempo]) => ({ n: Number(k), tiempo })));
+}
+function cuadrarAlPulso(d, t) {
+  if (!d.bpm || d.primerBeat == null) return t;
+  const p = 60 / d.bpm, q = d.primerBeat + Math.round((t - d.primerBeat) / p) * p;
+  return q >= 0 && q < (d.audio.duration || Infinity) ? q : t;
+}
+function guardarHotCue(d, n) {
+  if (!needTrack(d)) return;
+  const t = Math.round(cuadrarAlPulso(d, d.audio.currentTime) * 1000) / 1000;
+  d.cues[n] = t;
+  persistirCue(d, n);
+  renderCues(d);
+  toast(`Deck ${d.id}: cue ${n} guardado en ${fmt(t)}`);
+}
+function hotCue(d, n) {
+  if (!needTrack(d)) return;
+  const t = d.cues[n];
+  if (t == null) return guardarHotCue(d, n);
+  terminarFase(d);
+  d.audio.currentTime = t; // en pausa se queda en pausa
+}
+function borrarHotCue(d, n) {
+  if (!d.file || d.cues[n] == null) return;
+  const t = d.cues[n];
+  delete d.cues[n];
+  persistirCue(d, n);
+  renderCues(d);
+  toast(`Deck ${d.id}: cue ${n} borrado (estaba en ${fmt(t)}; ${Teclas.etiqueta(`${d.id}.saveCue${n}`)} guarda uno nuevo)`);
+}
+function renderCues(d) {
+  const dur = d.audio.duration, ok = isFinite(dur) && dur > 0, cues = d.cues || {};
+  for (let n = 1; n <= N_CUES; n++) {
+    const b = $(`[data-act=cue${n}]`, d.el);
+    if (!b) continue;
+    const t = cues[n];
+    b.classList.toggle('lleno', t != null);
+    b.firstElementChild.textContent = t != null ? `${n} · ${fmt(t)}` : `Cue ${n}`;
+    b.title = t != null
+      ? `Hot cue ${n} en ${fmt(t)} · clic = saltar · Shift+clic = guardar aquí · clic derecho = borrar`
+      : `Hot cue ${n} vacío · clic = guardarlo donde va la canción`;
+  }
+  // La posición va por element.style (el CSP no deja estilos escritos dentro del HTML)
+  d.ui.cuesBar.replaceChildren(...(!ok ? [] : Object.entries(cues).map(([n, t]) => {
+    const mk = document.createElement('div'), et = document.createElement('span');
+    mk.className = 'cueMk';
+    mk.style.left = `${Math.min(1, t / dur) * 100}%`;
+    et.textContent = n;
+    mk.append(et);
+    return mk;
+  })));
+}
+
 // Tecla de una función que todavía no existe: avisa en qué etapa llega, sin hacer nada más
 function avisoPendiente(clave) {
   const a = Teclas.PORCLAVE[clave];
@@ -875,10 +977,38 @@ function setVol(d, v) {
   if (d.volGain) d.volGain.gain.setTargetAtTime(d.vol, ctx.currentTime, 0.01);
 }
 
+// La marca se guarda en la base si la canción es de la biblioteca; si no (archivo suelto), en localStorage
+function persistirMarca(d) {
+  if (d.libId == null) { if (d.mark == null) store.del(d.key); else store.set(d.key, d.mark); return; }
+  const c = lib.canciones.find(x => x.id === d.libId);
+  if (c) c.marca = d.mark;
+  window.mezcladora.biblioteca.guardarMarca(d.libId, d.mark)
+    .then(ok => { if (!ok) toast(`Deck ${d.id}: no se pudo guardar la marca`); })
+    .catch(() => toast(`Deck ${d.id}: no se pudo guardar la marca`));
+}
+// Una sola vez: las marcas que estaban en localStorage (mark:nombre|tamaño) pasan a la base. Las que se
+// pasaron se borran de localStorage; las de archivos que no están en la biblioteca se quedan ahí.
+async function migrarMarcas() {
+  if (store.get('cfg:marcasEnBase', false)) return;
+  const lista = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const k = localStorage.key(i);
+    const m = /^mark:(.*)\|(\d+)$/.exec(k || '');
+    const v = m && store.get(k, null);
+    if (m && Number.isFinite(v)) lista.push({ nombre: m[1], tamano: Number(m[2]), marca: v });
+  }
+  try {
+    const listas = await window.mezcladora.biblioteca.importarMarcas(lista);
+    if (!Array.isArray(listas)) return; // falló: se intenta de nuevo la próxima vez
+    listas.forEach(k => store.del(`mark:${k}`));
+    store.set('cfg:marcasEnBase', true);
+    if (listas.length) { await cargarBiblioteca(); toast(`${listas.length} marcas de inicio pasadas a la biblioteca`); }
+  } catch {}
+}
 function setMark(d) {
   if (!needTrack(d)) return;
   d.mark = Math.round(d.audio.currentTime * 100) / 100;
-  store.set(d.key, d.mark);
+  persistirMarca(d);
   renderMark(d);
   toast(`Deck ${d.id}: inicio marcado en ${fmt(d.mark)} (se recordará para esta canción)`);
 }
@@ -892,14 +1022,14 @@ function calcularSugerida(d, c) {
 }
 function aceptarSugerencia(d) {
   d.mark = d.sugerida;
-  store.set(d.key, d.mark);
+  persistirMarca(d);
   renderMark(d);
   const tecla = Teclas.etiqueta(`${d.id}.mark`);
   toast(`Deck ${d.id}: inicio en ${fmt(d.mark)}, una frase antes de la voz (${tecla} otra vez = marcar donde va la canción)`);
 }
 function clearMark(d) {
   if (!needTrack(d)) return;
-  d.mark = null; store.del(d.key); renderMark(d);
+  d.mark = null; persistirMarca(d); renderMark(d);
   toast(`Deck ${d.id}: marca borrada`);
 }
 function renderMark(d) {
@@ -1920,7 +2050,7 @@ Teclas.leerDistribucion().then(() => { Teclas.pintar(); Object.values(decks).for
 detectDevices(false);
 abrirVentanaVideo();
 // La biblioteca se muestra de inmediato y luego se revisan las carpetas en segundo plano
-cargarBiblioteca().then(() => escanearBiblioteca(false));
+cargarBiblioteca().then(migrarMarcas).then(() => escanearBiblioteca(false));
 window.mezcladora.preparador.alCambiarEstado(mostrarPreparador);
 window.mezcladora.preparador.alCambiarCancion(alCambiarCancionStems);
 window.mezcladora.preparador.alCambiarAnalisis(alAnalizar);

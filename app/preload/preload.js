@@ -16,6 +16,13 @@ contextBridge.exposeInMainWorld('mezcladora', {
     escanear: () => ipcRenderer.invoke('biblioteca:escanear'),
     // Abre el selector de carpetas → { id, sub, yaEstaba, unidas } o null si se canceló o falló
     agregarCarpeta: () => ipcRenderer.invoke('biblioteca:agregarCarpeta'),
+    // Marca de inicio (s, o null = sin marca) → true si se guardó
+    guardarMarca: (id, t) => ipcRenderer.invoke('biblioteca:guardarMarca', id, t),
+    // Una sola vez: marcas de localStorage [{ nombre, tamano, marca }] → claves 'nombre|tamano' ya en la base, o null
+    importarMarcas: lista => ipcRenderer.invoke('biblioteca:importarMarcas', lista),
+    // Hot cues de una canción → [{ n, tiempo }]; guardarCue(id, n, null) lo borra
+    cues: id => ipcRenderer.invoke('biblioteca:cues', id),
+    guardarCue: (id, n, t) => ipcRenderer.invoke('biblioteca:guardarCue', id, n, t),
     // Algo cambió en las carpetas (lo detecta el vigilante) → mismo resumen que escanear
     alCambiar: cb => {
       const f = (_e, r) => cb(r);

@@ -31,7 +31,7 @@ const Teatro = (() => {
     return t.split(':').reduce((acc, p) => acc * 60 + Number(p), 0);
   }
   // Marca de inicio guardada de la canción (la de los decks), o 0
-  const marcaDe = c => (c ? Number(store.get(`mark:${c.nombre}|${c.tamano}`, null)) || 0 : 0);
+  const marcaDe = c => (c ? Number(c.marca) || 0 : 0); // marca de inicio de la canción (en la biblioteca)
   const inicioReal = (e, c) => e.inicio ?? marcaDe(c);
   const finReal = (e, c) => e.fin ?? (c?.duracion || null);
   function duracion(e, c) {

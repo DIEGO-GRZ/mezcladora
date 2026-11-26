@@ -28,7 +28,7 @@ function abrir(carpetaDatos) {
   db.prepare("UPDATE canciones SET stems = 'cola' WHERE stems = 'preparando'").run();
 }
 
-const VERSION = 5; // versión actual del esquema
+const VERSION = 6; // versión actual del esquema
 
 // Cada versión del esquema es un paso; así las bases viejas se actualizan sin perder datos
 function migrar() {
@@ -130,6 +130,22 @@ function migrar() {
       COMMIT;
     `);
   }
+  if (version < 6) {
+    // Etapa 4: marca de inicio (antes en localStorage, por nombre|tamaño) y hot cues, por canción.
+    // Al ser de la canción (id), sobreviven aunque el archivo se mueva o se renombre.
+    db.exec(`
+      BEGIN;
+      ALTER TABLE canciones ADD COLUMN marca REAL;          -- s; NULL = sin marca
+      CREATE TABLE cues (
+        cancion_id  INTEGER NOT NULL REFERENCES canciones(id) ON DELETE CASCADE,
+        n           INTEGER NOT NULL CHECK (n BETWEEN 1 AND 8),
+        tiempo      REAL NOT NULL,
+        PRIMARY KEY (cancion_id, n)
+      );
+      PRAGMA user_version = 6;
+      COMMIT;
+    `);
+  }
 }
 
 // existe = la carpeta está en el disco (si no, el árbol la esconde cuando ya no tiene canciones)
@@ -178,7 +194,7 @@ function agregarCarpeta(ruta) {
 function canciones() {
   return db.prepare(`
     SELECT c.id, c.nombre, c.titulo, c.artista, c.nombre_manual, c.tipo, c.tamano, c.duracion, c.ancho, c.alto, c.falta,
-           c.stems, c.stems_info, c.bpm, c.primer_beat, c.tono, c.camelot, c.inicio_voz, c.analisis,
+           c.stems, c.stems_info, c.bpm, c.primer_beat, c.tono, c.camelot, c.inicio_voz, c.analisis, c.marca,
            c.carpeta_id, k.ruta AS carpeta, c.ruta
     FROM canciones c JOIN carpetas k ON k.id = c.carpeta_id
     ORDER BY c.falta, COALESCE(NULLIF(c.artista, ''), c.titulo) COLLATE NOCASE, c.titulo COLLATE NOCASE
@@ -501,6 +517,48 @@ function quitarEscena(id) {
   return Number(db.prepare('DELETE FROM escenas WHERE id = ?').run(Number(id)).changes) > 0;
 }
 
+// ---------- Marcas y hot cues ----------
+const segundos = v => (v === null || v === undefined ? null : Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.min(Number(v), 24 * 3600) : NaN);
+
+function guardarMarca(id, t) {
+  const v = segundos(t);
+  if (Number.isNaN(v)) return false;
+  return Number(db.prepare('UPDATE canciones SET marca = ? WHERE id = ?').run(v, Number(id)).changes) > 0;
+}
+
+// Marcas que estaban en localStorage: [{ nombre, tamano, marca }]. Solo se ponen donde no hay marca en la base.
+// → claves 'nombre|tamano' que ya quedaron en la base (importadas o que ya tenían), para borrarlas de localStorage
+function importarMarcas(lista = []) {
+  const poner = db.prepare('UPDATE canciones SET marca = ? WHERE nombre = ? AND tamano = ? AND marca IS NULL');
+  const existe = db.prepare('SELECT 1 FROM canciones WHERE nombre = ? AND tamano = ? LIMIT 1');
+  const listas = [];
+  db.exec('BEGIN');
+  try {
+    for (const m of Array.isArray(lista) ? lista : []) {
+      const v = segundos(m?.marca), nombre = String(m?.nombre ?? ''), tamano = Number(m?.tamano);
+      if (v == null || Number.isNaN(v) || !nombre || !Number.isFinite(tamano)) continue;
+      poner.run(v, nombre, tamano);
+      if (existe.get(nombre, tamano)) listas.push(`${nombre}|${tamano}`);
+    }
+    db.exec('COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
+  return listas;
+}
+
+function cues(cancionId) {
+  return db.prepare('SELECT n, tiempo FROM cues WHERE cancion_id = ? ORDER BY n').all(Number(cancionId));
+}
+// t = null borra el cue
+function guardarCue(cancionId, n, t) {
+  n = Number(n);
+  const v = segundos(t);
+  if (!Number.isInteger(n) || n < 1 || n > 8 || Number.isNaN(v)) return false;
+  if (v == null) db.prepare('DELETE FROM cues WHERE cancion_id = ? AND n = ?').run(Number(cancionId), n);
+  else db.prepare(`INSERT INTO cues (cancion_id, n, tiempo) VALUES (?, ?, ?)
+                   ON CONFLICT(cancion_id, n) DO UPDATE SET tiempo = excluded.tiempo`).run(Number(cancionId), n, v);
+  return true;
+}
+
 function cerrar() {
   try { db?.close(); } catch {}
   db = null;
@@ -508,6 +566,7 @@ function cerrar() {
 
 module.exports = {
   abrir, carpetas, agregarCarpeta, canciones, rutaDe, guardarInfo, editarNombre, escanear, cerrar,
+  guardarMarca, importarMarcas, cues, guardarCue,
   claveStems, ARCHIVO_STEMS, encolarStems, encolarAutomaticas, quitarStemsPorClave,
   obras, crearObra, renombrarObra, borrarObra, escenas, agregarEscenas, editarEscena, ordenarEscenas, quitarEscena,
   siguienteAnalisis, contarAnalisis, guardarAnalisis, marcarAnalisis, siguienteEnCola, contarCola, marcarStems, verificarStems, cancionStems,
