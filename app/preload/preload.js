@@ -12,10 +12,16 @@ contextBridge.exposeInMainWorld('mezcladora', {
   biblioteca: {
     canciones: () => ipcRenderer.invoke('biblioteca:canciones'),
     carpetas: () => ipcRenderer.invoke('biblioteca:carpetas'),
-    // Revisa las carpetas y agrega lo nuevo → { nuevas, faltan, carpetasNoEncontradas } o null si falló
+    // Revisa las carpetas → { nuevas, movidas, faltan, volvieron, copiando, carpetasNoEncontradas } o null si falló
     escanear: () => ipcRenderer.invoke('biblioteca:escanear'),
-    // Abre el selector de carpetas → ruta agregada o null si se canceló
+    // Abre el selector de carpetas → { id, sub, yaEstaba, unidas } o null si se canceló o falló
     agregarCarpeta: () => ipcRenderer.invoke('biblioteca:agregarCarpeta'),
+    // Algo cambió en las carpetas (lo detecta el vigilante) → mismo resumen que escanear
+    alCambiar: cb => {
+      const f = (_e, r) => cb(r);
+      ipcRenderer.on('biblioteca:cambio', f);
+      return () => ipcRenderer.removeListener('biblioteca:cambio', f);
+    },
     // Guarda duración y resolución que se conocen al cargar la canción en un deck
     guardarInfo: (id, info) => ipcRenderer.invoke('biblioteca:guardarInfo', id, info),
     // Corrige título/artista a mano; datos vacíos = volver a lo automático → { titulo, artista, nombre_manual }

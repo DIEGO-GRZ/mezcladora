@@ -162,13 +162,15 @@ function alEvento(e) {
   avisarEstado();
 }
 
-// Manda el siguiente trabajo si no hay nada en curso y no suena música (lo urgente sí arranca con música).
-// Primero los stems (los pidió el usuario; los urgentes adelante), después el análisis de la biblioteca.
+// Manda el siguiente trabajo si no hay nada en curso. Primero los stems (los pidió el usuario; los urgentes
+// adelante), después el análisis de la biblioteca. Con música sonando no se separa nada normal (Demucs usa
+// la GPU y mucha RAM), pero sí se analiza: son unos segundos de CPU por canción, con prioridad baja, y así
+// una canción nueva tiene BPM y tono enseguida. Lo urgente sí se separa con música.
 function bombear() {
   clearTimeout(temporizadorApagado);
   if (!cfg) return;
   let siguiente = null, analizar = null;
-  try { siguiente = biblioteca.siguienteEnCola(); if (!siguiente) analizar = biblioteca.siguienteAnalisis(); } catch (err) { console.error(err); }
+  try { siguiente = biblioteca.siguienteEnCola(); analizar = biblioteca.siguienteAnalisis(); } catch (err) { console.error(err); }
   if (actual) {
     // Con música, una canción normal a medias (en pausa) cede su lugar a una urgente: vuelve a la cola
     // y se retoma desde el principio cuando se pueda. Un análisis no se interrumpe (tarda segundos).
@@ -180,6 +182,7 @@ function bombear() {
     }
     return;
   }
+  if (musica && !siguiente?.urgente) siguiente = null; // con música, los stems normales esperan
   if (!siguiente && !analizar) {
     // Nada que hacer: apagar Python al rato para liberar memoria
     if (proc) temporizadorApagado = setTimeout(detener, APAGAR_TRAS_MS);
@@ -189,9 +192,8 @@ function bombear() {
   if (!disponible()) return avisarEstado();
   if (!proc) { asegurarProceso(); return; } // al terminar de cargar, 'listo' vuelve a llamar aquí
   if (!listo) return avisarEstado();
-  if (musica && !siguiente?.urgente) return avisarEstado(); // con música sonando no se empieza nada normal
 
-  if (analizar) {
+  if (!siguiente) {
     const clave = biblioteca.claveStems(analizar.nombre, analizar.tamano);
     actual = { id: analizar.id, tipo: 'analizar', titulo: analizar.titulo || analizar.nombre, pct: 0, etapa: 'analizando' };
     enviar({
@@ -272,4 +274,4 @@ function usarCarpetaStems(nueva) {
   fs.mkdirSync(nueva, { recursive: true });
 }
 
-module.exports = { iniciar, estado, encolar, cancelar, alCambiarMusica, detener, ocupado, usarCarpetaStems };
+module.exports = { iniciar, estado, encolar, cancelar, alCambiarMusica, detener, ocupado, usarCarpetaStems, bombear };

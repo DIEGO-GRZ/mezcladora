@@ -1173,7 +1173,7 @@ function arbolCarpetas() {
   const nodo = (id, nombre, ruta) => ({ id, nombre, ruta, hijos: new Map(), n: 0, total: 0 });
   const raices = new Map(lib.carpetas.map(k => [k.id, nodo(`dir:${k.id}|`, carpetaCorta(k.ruta), k.ruta)]));
   for (const c of lib.canciones) {
-    let actual = raices.get(c.carpeta_id);
+    let actual = !c.falta && raices.get(c.carpeta_id); // lo que ya no está en el disco no se ve
     if (!actual) continue;
     actual.total++;
     let sub = '';
@@ -1185,7 +1185,8 @@ function arbolCarpetas() {
     }
     actual.n++;
   }
-  return [...raices.values()];
+  // Una carpeta que ya no existe y se quedó sin canciones no se muestra (como en el Explorador)
+  return lib.carpetas.filter(k => k.existe !== false || raices.get(k.id).total).map(k => raices.get(k.id));
 }
 
 function htmlArbol(nodos, nivel = 0) {
@@ -1209,7 +1210,8 @@ function filtrarBiblioteca() {
   const antes = lib.vista[lib.sel]?.id;
   const palabras = plano(lib.q).split(/\s+/).filter(Boolean);
   const f = filtroActual();
-  lib.vista = lib.canciones.filter(c => f(c) && palabras.every(p => c._busca.includes(p)));
+  // Las que ya no están en el disco no se ven (siguen en la base por si vuelven, y Teatro avisa si una escena la usa)
+  lib.vista = lib.canciones.filter(c => !c.falta && f(c) && palabras.every(p => c._busca.includes(p)));
   const i = lib.vista.findIndex(c => c.id === antes);
   lib.sel = i >= 0 ? i : 0;
   renderBiblioteca();
@@ -1220,24 +1222,50 @@ async function escanearBiblioteca(avisarSiNada) {
   try {
     const r = await window.mezcladora.biblioteca.escanear();
     if (!r) return toast('No se pudo revisar la biblioteca');
-    if (r.nuevas || r.faltan) await cargarBiblioteca();
-    const partes = [];
-    if (r.nuevas) partes.push(`${r.nuevas} nuevas`);
-    if (r.faltan) partes.push(`${r.faltan} ya no están`);
-    if (r.carpetasNoEncontradas.length) partes.push(`no encontré ${r.carpetasNoEncontradas.join(', ')}`);
-    if (partes.length) toast(`Biblioteca: ${partes.join(' · ')}`);
-    else if (avisarSiNada) toast('Biblioteca al día');
+    if (r.nuevas || r.movidas || r.faltan || r.volvieron) await cargarBiblioteca();
+    const txt = textoCambios(r);
+    if (txt) toast(`Biblioteca: ${txt}`);
+    else if (avisarSiNada) toast(r.copiando ? `Biblioteca: ${r.copiando} archivo(s) copiándose; aparecerán al terminar` : 'Biblioteca al día');
   } catch { toast('No se pudo revisar la biblioteca'); }
   finally { b.disabled = false; b.firstChild.textContent = 'Actualizar '; }
 }
 
+const textoCambios = r => [
+  r.nuevas && `${r.nuevas} nueva${r.nuevas > 1 ? 's' : ''}`,
+  r.movidas && `${r.movidas} movida${r.movidas > 1 ? 's' : ''} o renombrada${r.movidas > 1 ? 's' : ''} (conservan sus datos)`,
+  r.volvieron && `${r.volvieron} ${r.volvieron > 1 ? 'volvieron' : 'volvió'}`,
+  r.faltan && `${r.faltan} ya no ${r.faltan > 1 ? 'están' : 'está'} en su carpeta`,
+].filter(Boolean).join(' · ');
+
+// El vigilante avisa que cambió algo en las carpetas (archivos nuevos, movidos o borrados en el Explorador)
+window.mezcladora.biblioteca.alCambiar(async r => {
+  await cargarBiblioteca();
+  const txt = textoCambios(r);
+  if (txt) toast(`Biblioteca: ${txt}`);
+});
+
+// Abre en el árbol una carpeta de la biblioteca (y despliega las de arriba)
+function abrirCarpetaArbol(id, sub) {
+  const partes = String(sub || '').split(/[\\/]/).filter(Boolean);
+  for (let i = 0; i < partes.length; i++) lib.abiertas.add(`dir:${id}|${partes.slice(0, i).join('\\')}`);
+  guardarAbiertas();
+  lib.cat = `dir:${id}|${partes.join('\\')}`;
+  store.set('cfg:libCat', lib.cat);
+  filtrarBiblioteca();
+}
+
 async function agregarCarpetaBiblioteca() {
   try {
-    const ruta = await window.mezcladora.biblioteca.agregarCarpeta();
-    if (!ruta) return;
+    const r = await window.mezcladora.biblioteca.agregarCarpeta();
+    if (!r) return;
     await cargarBiblioteca();
-    await escanearBiblioteca(true);
+    if (r.yaEstaba) toast('Esa carpeta ya está en la biblioteca (dentro de otra): te la abro');
+    else {
+      await escanearBiblioteca(true);
+      if (r.unidas) toast(`Carpeta agregada; ${r.unidas} carpeta(s) que estaban dentro ahora son sus subcarpetas`);
+    }
     await cargarBiblioteca();
+    abrirCarpetaArbol(r.id, r.sub);
   } catch { toast('No se pudo agregar la carpeta'); }
 }
 

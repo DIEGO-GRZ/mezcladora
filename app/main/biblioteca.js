@@ -23,6 +23,7 @@ function abrir(carpetaDatos) {
     fs.copyFileSync(archivo, path.join(carpetaDatos, `biblioteca.antes-v${VERSION}.sqlite`));
   }
   migrar();
+  unirCarpetas(); // carpetas agregadas una dentro de otra → una sola raíz, como el Explorador
   // Si la app se cerró a media preparación, esa canción vuelve a la cola
   db.prepare("UPDATE canciones SET stems = 'cola' WHERE stems = 'preparando'").run();
 }
@@ -131,14 +132,47 @@ function migrar() {
   }
 }
 
+// existe = la carpeta está en el disco (si no, el árbol la esconde cuando ya no tiene canciones)
 function carpetas() {
-  return db.prepare('SELECT id, ruta FROM carpetas ORDER BY ruta').all();
+  return db.prepare('SELECT id, ruta FROM carpetas ORDER BY ruta').all().map(k => ({ ...k, existe: fs.existsSync(k.ruta) }));
 }
 
+// Comparación de rutas como Windows: sin distinguir mayúsculas
+const rutaClave = r => path.resolve(r).toLowerCase();
+const estaDentro = (hija, madre) => {
+  const h = rutaClave(hija), m = rutaClave(madre);
+  return h === m || h.startsWith(m.endsWith(path.sep) ? m : m + path.sep);
+};
+
+// La biblioteca refleja el Explorador: si una carpeta agregada está dentro de otra, sus canciones pasan a la de
+// afuera (con todos sus datos) y la de adentro deja de ser raíz; en el árbol queda como subcarpeta.
+function unirCarpetas() {
+  const ks = db.prepare('SELECT id, ruta FROM carpetas').all().sort((a, b) => a.ruta.length - b.ruta.length);
+  const mover = db.prepare('UPDATE canciones SET carpeta_id = ? WHERE carpeta_id = ?');
+  const quitar = db.prepare('DELETE FROM carpetas WHERE id = ?');
+  let n = 0;
+  db.exec('BEGIN');
+  try {
+    const raices = [];
+    for (const k of ks) {
+      const madre = raices.find(r => estaDentro(k.ruta, r.ruta));
+      if (!madre) { raices.push(k); continue; }
+      mover.run(madre.id, k.id);  // primero las canciones: borrar la carpeta borraría sus canciones (CASCADE)
+      quitar.run(k.id);
+      n++;
+    }
+    db.exec('COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
+  return n;
+}
+
+// → { id, sub, yaEstaba, unidas }: sub = subcarpeta a abrir si la elegida ya estaba dentro de otra
 function agregarCarpeta(ruta) {
   const r = path.resolve(ruta);
-  db.prepare('INSERT OR IGNORE INTO carpetas (ruta) VALUES (?)').run(r);
-  return r;
+  const madre = carpetas().find(k => estaDentro(r, k.ruta));
+  if (madre) return { id: madre.id, sub: path.relative(madre.ruta, r), yaEstaba: true, unidas: 0 };
+  const id = Number(db.prepare('INSERT INTO carpetas (ruta) VALUES (?)').run(r).lastInsertRowid);
+  return { id, sub: '', yaEstaba: false, unidas: unirCarpetas() };
 }
 
 function canciones() {
@@ -183,20 +217,42 @@ function guardarInfo(id, { duracion, ancho, alto }) {
     .run(num(duracion), num(ancho) && Math.round(ancho), num(alto) && Math.round(alto), Number(id));
 }
 
-// Recorre las carpetas (con subcarpetas) y agrega lo nuevo. Lo que ya no está se marca como faltante.
+// Recorre las carpetas (con subcarpetas) y deja la biblioteca igual que el disco:
+// - lo nuevo se agrega;
+// - un archivo movido o renombrado en el Explorador se reconoce (mismo nombre y tamaño, o mismo tamaño y fecha)
+//   y conserva su análisis, stems, marcas y escenas de teatro;
+// - lo que ya no está se marca como faltante (la interfaz no lo muestra; si vuelve, recupera sus datos).
+// Si falta la carpeta entera y su disco no está conectado (p. ej. una USB), no se toca nada.
+// Un archivo que se está copiando todavía (Windows lo tiene ocupado) se deja para la siguiente revisión.
 // Lee el disco de forma asíncrona para no trabar la mezcladora mientras suena música.
-async function escanear() {
-  const resumen = { nuevas: 0, faltan: 0, carpetasNoEncontradas: [] };
+let cadenaEscaneo = Promise.resolve();
+function escanear() {
+  const p = cadenaEscaneo.then(escanearAhora); // nunca dos revisiones a la vez
+  cadenaEscaneo = p.catch(() => {});
+  return p;
+}
+
+async function ocupadoPorCopia(ruta) {
+  try { const fh = await fs.promises.open(ruta, 'r+'); await fh.close(); return false; }
+  catch (err) { return err.code === 'EBUSY'; }
+}
+
+async function escanearAhora() {
+  const resumen = { nuevas: 0, movidas: 0, faltan: 0, volvieron: 0, copiando: 0, carpetasNoEncontradas: [] };
+  const conocidas = new Map(db.prepare('SELECT id, ruta FROM canciones').all().map(f => [f.ruta, f.id]));
+  const revisadas = [];   // carpetas cuyo contenido se conoce (existen, o desaparecieron de un disco conectado)
+  const encontrados = [];
   for (const carpeta of carpetas()) {
     let archivos;
     try {
       archivos = await fs.promises.readdir(carpeta.ruta, { recursive: true, withFileTypes: true });
     } catch {
       resumen.carpetasNoEncontradas.push(carpeta.ruta);
-      continue; // si la carpeta no está (p. ej. disco externo desconectado) no se tocan sus canciones
+      // Disco conectado pero la carpeta ya no está (la borraron o la movieron): sus canciones faltan
+      if (fs.existsSync(path.parse(carpeta.ruta).root)) revisadas.push(carpeta.id);
+      continue;
     }
-
-    const encontrados = [];
+    revisadas.push(carpeta.id);
     for (const a of archivos) {
       if (!a.isFile()) continue;
       const ext = path.extname(a.name).toLowerCase();
@@ -205,35 +261,61 @@ async function escanear() {
       const ruta = path.join(a.parentPath ?? a.path, a.name);
       try {
         const st = await fs.promises.stat(ruta);
-        encontrados.push({ ruta, nombre: a.name, tipo, tamano: st.size, modificado: Math.round(st.mtimeMs) });
+        if (!conocidas.has(ruta) && await ocupadoPorCopia(ruta)) { resumen.copiando++; continue; }
+        encontrados.push({ carpeta: carpeta.id, ruta, nombre: a.name, tipo, tamano: st.size, modificado: Math.round(st.mtimeMs) });
       } catch {} // el archivo desapareció entre leer la carpeta y revisarlo
     }
+  }
 
-    const existentes = new Set(db.prepare('SELECT ruta FROM canciones WHERE carpeta_id = ?').all(carpeta.id).map(f => f.ruta));
-    // Al actualizar una canción que ya estaba no se tocan título/artista (pueden estar corregidos a mano)
-    const insertar = db.prepare(`
-      INSERT INTO canciones (carpeta_id, ruta, nombre, tipo, tamano, modificado, agregada, titulo, artista, alto)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(ruta) DO UPDATE SET
-        tamano = excluded.tamano, modificado = excluded.modificado, tipo = excluded.tipo, falta = 0
-    `);
-    const marcarFalta = db.prepare('UPDATE canciones SET falta = 1 WHERE carpeta_id = ? AND ruta = ? AND falta = 0');
+  const insertar = db.prepare(`
+    INSERT INTO canciones (carpeta_id, ruta, nombre, tipo, tamano, modificado, agregada, titulo, artista, alto)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  // Al actualizar una canción que ya estaba no se tocan título/artista (pueden estar corregidos a mano)
+  const actualizar = db.prepare('UPDATE canciones SET carpeta_id = ?, tamano = ?, modificado = ?, tipo = ?, falta = 0 WHERE id = ?');
+  const mudar = db.prepare('UPDATE canciones SET carpeta_id = ?, ruta = ?, nombre = ?, tipo = ?, modificado = ?, falta = 0 WHERE id = ?');
+  const renombrar = db.prepare('UPDATE canciones SET titulo = ?, artista = ? WHERE id = ? AND nombre_manual = 0');
+  const marcarFalta = db.prepare('UPDATE canciones SET falta = 1 WHERE id = ? AND falta = 0');
 
-    db.exec('BEGIN');
-    try {
-      const vistos = new Set();
-      for (const e of encontrados) {
-        if (!existentes.has(e.ruta)) resumen.nuevas++;
-        const n = separar(e.nombre);
-        insertar.run(carpeta.id, e.ruta, e.nombre, e.tipo, e.tamano, e.modificado, Date.now(), n.titulo, n.artista, n.alto);
-        vistos.add(e.ruta);
-      }
-      for (const r of existentes) if (!vistos.has(r)) resumen.faltan += Number(marcarFalta.run(carpeta.id, r).changes);
-      db.exec('COMMIT');
-    } catch (err) {
-      db.exec('ROLLBACK');
-      throw err;
+  db.exec('BEGIN');
+  try {
+    const filas = db.prepare('SELECT id, carpeta_id, ruta, nombre, tamano, modificado, falta FROM canciones').all();
+    const porRuta = new Map(filas.map(f => [f.ruta, f]));
+    const vistas = new Set(encontrados.map(e => e.ruta));
+    const revisada = new Set(revisadas);
+    // Las que ya no están en su lugar pueden ser un archivo movido o renombrado
+    const sueltas = filas.filter(f => !vistas.has(f.ruta) && (revisada.has(f.carpeta_id) || f.falta));
+    const porNombre = new Map(), porFecha = new Map();
+    for (const f of sueltas) {
+      const kn = `${f.nombre}|${f.tamano}`, kf = `${f.tamano}|${f.modificado}`;
+      if (!porNombre.has(kn)) porNombre.set(kn, []); porNombre.get(kn).push(f);
+      if (!porFecha.has(kf)) porFecha.set(kf, []); porFecha.get(kf).push(f);
     }
+    const usadas = new Set();
+    const tomar = lista => { const f = lista?.find(x => !usadas.has(x.id)); if (f) usadas.add(f.id); return f; };
+
+    for (const e of encontrados) {
+      const ya = porRuta.get(e.ruta);
+      if (ya) {
+        if (ya.falta) resumen.volvieron++;
+        actualizar.run(e.carpeta, e.tamano, e.modificado, e.tipo, ya.id);
+        continue;
+      }
+      const antes = tomar(porNombre.get(`${e.nombre}|${e.tamano}`)) || tomar(porFecha.get(`${e.tamano}|${e.modificado}`));
+      if (antes) {
+        mudar.run(e.carpeta, e.ruta, e.nombre, e.tipo, e.modificado, antes.id);
+        if (antes.nombre !== e.nombre) { const n = separar(e.nombre); renombrar.run(n.titulo, n.artista, antes.id); }
+        resumen.movidas++;
+        continue;
+      }
+      const n = separar(e.nombre);
+      insertar.run(e.carpeta, e.ruta, e.nombre, e.tipo, e.tamano, e.modificado, Date.now(), n.titulo, n.artista, n.alto);
+      resumen.nuevas++;
+    }
+    for (const f of sueltas) if (!usadas.has(f.id)) resumen.faltan += Number(marcarFalta.run(f.id).changes);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
   }
   return resumen;
 }

@@ -98,11 +98,13 @@ La mezcladora funciona igual cargando canciones por arrastre.`);
 
   ipcMain.handle('biblioteca:canciones', () => conBiblioteca(() => biblioteca.canciones(), []));
   ipcMain.handle('biblioteca:carpetas', () => conBiblioteca(() => biblioteca.carpetas(), []));
-  ipcMain.handle('biblioteca:escanear', () => conBiblioteca(() => biblioteca.escanear(), null));
+  ipcMain.handle('biblioteca:escanear', () => escanearYAvisar(false));
   ipcMain.handle('biblioteca:agregarCarpeta', async () => {
     const r = await dialog.showOpenDialog(win, { title: 'Agregar carpeta de música', properties: ['openDirectory'] });
     if (r.canceled || !r.filePaths[0]) return null;
-    return conBiblioteca(() => biblioteca.agregarCarpeta(r.filePaths[0]), null);
+    const res = await conBiblioteca(() => biblioteca.agregarCarpeta(r.filePaths[0]), null);
+    vigilarCarpetas();
+    return res;
   });
   ipcMain.handle('biblioteca:guardarInfo', (_e, id, info) => conBiblioteca(() => biblioteca.guardarInfo(id, info || {}), null));
   ipcMain.handle('biblioteca:editarNombre', (_e, id, datos) => conBiblioteca(() => biblioteca.editarNombre(id, datos), null));
@@ -123,8 +125,9 @@ La mezcladora funciona igual cargando canciones por arrastre.`);
     carpetaPreparador: path.resolve(APP_DIR, '..', 'preparador'),
     carpetaStems,
     carpetaAnalisis: path.join(CARPETA_DATOS, 'analisis'),
-    avisar: (canal, datos) => { if (win && !win.isDestroyed()) win.webContents.send(canal, datos); },
+    avisar,
   });
+  vigilarCarpetas();
   ipcMain.handle('preparador:estado', () => preparador.estado());
   ipcMain.handle('preparador:encolar', (_e, ids, urgente) => conBiblioteca(() => preparador.encolar(Array.isArray(ids) ? ids : [ids], urgente === true), 0));
   ipcMain.handle('preparador:cancelar', (_e, id) => conBiblioteca(() => preparador.cancelar(id), false));
@@ -314,6 +317,41 @@ function colocarVideo(forzar = false) {
 }
 
 // ---------- Biblioteca ----------
+function avisar(canal, datos) { if (win && !win.isDestroyed()) win.webContents.send(canal, datos); }
+
+// Vigilante: la biblioteca se entera sola de lo que cambia en las carpetas (como el Explorador).
+// Cualquier cambio programa una revisión 1.5 s después (agrupa los cambios de una copia o un movimiento).
+let vigilantes = [], vigiladas = '', esperaEscaneo = null;
+function vigilarCarpetas() {
+  let ks = [];
+  try { ks = biblioteca.carpetas().filter(k => k.existe); } catch { return; }
+  const clave = ks.map(k => k.ruta).join('|');
+  if (clave === vigiladas && vigilantes.length) return;
+  vigilantes.forEach(w => { try { w.close(); } catch {} });
+  vigilantes = []; vigiladas = clave;
+  for (const k of ks) {
+    try {
+      const w = fs.watch(k.ruta, { recursive: true }, () => programarEscaneo(1500));
+      w.on('error', () => { vigiladas = ''; programarEscaneo(3000); }); // p. ej. borraron la carpeta
+      vigilantes.push(w);
+    } catch (err) { console.error('No se pudo vigilar', k.ruta, err.message); }
+  }
+}
+function programarEscaneo(ms) {
+  clearTimeout(esperaEscaneo);
+  esperaEscaneo = setTimeout(() => escanearYAvisar(true), ms);
+}
+// Revisa las carpetas; si algo cambió avisa a la interfaz (salvo cuando ella misma lo pidió) y despierta al
+// preparador para que analice lo nuevo
+async function escanearYAvisar(avisarInterfaz) {
+  const r = await conBiblioteca(() => biblioteca.escanear(), null);
+  if (!r) return null;
+  if (avisarInterfaz && (r.nuevas || r.movidas || r.faltan || r.volvieron)) avisar('biblioteca:cambio', r);
+  if (r.copiando) programarEscaneo(4000); // hay archivos copiándose: se revisan cuando terminen
+  vigilarCarpetas();                      // por si apareció o desapareció una carpeta
+  preparador.bombear();
+  return r;
+}
 
 // Si la base falla, la mezcladora sigue funcionando (por arrastre); nunca tirar la app por la biblioteca
 async function conBiblioteca(fn, siFalla) {
