@@ -179,10 +179,17 @@ function dibujarFranja(d) {
       g.fillRect(x, 0, Math.max(1, dpr), k % 4 === 0 ? h : h * 0.25);
     }
   }
-  // Marca de inicio
+  // Marca de inicio; sin marca, la sugerida (punteada)
   if (d.mark != null) {
     const x = Math.round(centro + (d.mark - d.audio.currentTime) * pps);
     if (x >= 0 && x < w) { g.fillStyle = '#F5B942'; g.fillRect(x - dpr, 0, 2 * dpr, h); }
+  } else if (d.sugerida != null) {
+    const x = Math.round(centro + (d.sugerida - d.audio.currentTime) * pps);
+    if (x >= 0 && x < w) {
+      g.fillStyle = 'rgba(245,185,66,.8)';
+      const tramo = 4 * dpr;
+      for (let y = 0; y < h; y += tramo * 2) g.fillRect(x - dpr, y, 2 * dpr, tramo);
+    }
   }
 }
 
@@ -484,7 +491,7 @@ function deckHTML(id) {
   <div class="drop">Arrastra aquí una canción de la biblioteca o de una carpeta, o haz clic para elegir un archivo</div>
   <input type="file" accept="audio/*,video/*,.mkv,.mov" hidden>
   <div>
-    <div class="bar"><canvas class="ovw"></canvas><div class="fill"></div><div class="mark"></div><div class="markFin"></div><div class="head"></div></div>
+    <div class="bar"><canvas class="ovw"></canvas><div class="fill"></div><div class="mark"></div><div class="markSug"></div><div class="markFin"></div><div class="head"></div></div>
     <div class="times">
       <span class="mono cur">0:00</span>
       <span class="markinfo"></span>
@@ -651,7 +658,10 @@ function deckAction(d, act) {
     case 'play': togglePlay(d); break;
     case 'cue': toggleCue(d); break;
     // En modo Teatro, con una escena cargada en el deck: Inicio y Fin de la escena (teatro.js)
-    case 'mark': if (!Teatro.marcarDeck(d, 'inicio')) setMark(d); break;
+    case 'mark':
+      if (Teatro.marcarDeck(d, 'inicio')) break;
+      if (d.file && d.mark == null && d.sugerida != null) aceptarSugerencia(d); else setMark(d);
+      break;
     case 'clearMark': if (!Teatro.marcarDeck(d, 'fin')) clearMark(d); break;
     case 'tomark': terminarFase(d); if (needTrack(d)) d.audio.currentTime = d.mark ?? 0; break;
     case 'back': terminarFase(d); if (needTrack(d)) d.audio.currentTime = Math.max(0, d.audio.currentTime - 5); break;
@@ -872,6 +882,21 @@ function setMark(d) {
   renderMark(d);
   toast(`Deck ${d.id}: inicio marcado en ${fmt(d.mark)} (se recordará para esta canción)`);
 }
+// Marca sugerida: una frase (8 tiempos) antes de donde entra la voz. Sale del análisis con stems (inicio_voz,
+// ya cuadrado al pulso). Nunca se pone sola: se ve punteada y la tecla de marcar la acepta si no hay marca.
+const TIEMPOS_ANTES_DE_VOZ = 8;
+function calcularSugerida(d, c) {
+  if (!c?.inicio_voz || !d.bpm) return null;
+  const t = c.inicio_voz - (TIEMPOS_ANTES_DE_VOZ * 60) / d.bpm;
+  return t >= 3 ? Math.round(t * 100) / 100 : null; // la voz entra casi al principio: nada que saltar
+}
+function aceptarSugerencia(d) {
+  d.mark = d.sugerida;
+  store.set(d.key, d.mark);
+  renderMark(d);
+  const tecla = Teclas.etiqueta(`${d.id}.mark`);
+  toast(`Deck ${d.id}: inicio en ${fmt(d.mark)}, una frase antes de la voz (${tecla} otra vez = marcar donde va la canción)`);
+}
 function clearMark(d) {
   if (!needTrack(d)) return;
   d.mark = null; store.del(d.key); renderMark(d);
@@ -890,12 +915,18 @@ function renderMark(d) {
     return;
   }
   mf.style.display = 'none';
+  const sug = $('.markSug', d.el);
+  const verSug = d.file && d.mark == null && d.sugerida != null && isFinite(dur) && dur > 0;
+  sug.style.display = verSug ? 'block' : 'none';
+  if (verSug) { sug.style.left = `${Math.min(1, d.sugerida / dur) * 100}%`; sug.title = `Sugerida: ${fmt(d.sugerida)} (una frase antes de la voz)`; }
   if (d.mark != null && isFinite(dur) && dur > 0) {
     m.style.display = 'block'; m.style.left = `${(d.mark / dur) * 100}%`;
     info.textContent = `Inicio ${fmt(d.mark)} · ${Teclas.etiqueta(`${d.id}.clearMark`)} borra`;
   } else {
     m.style.display = 'none';
-    info.textContent = d.file ? `Sin marca · ${Teclas.etiqueta(`${d.id}.mark`)} marca el inicio` : '';
+    info.textContent = !d.file ? ''
+      : verSug ? `Sin marca · sugerida ${fmt(d.sugerida)}, antes de la voz · ${Teclas.etiqueta(`${d.id}.mark`)} la pone`
+      : `Sin marca · ${Teclas.etiqueta(`${d.id}.mark`)} marca el inicio`;
   }
 }
 function updatePlayBtn(d) {
@@ -1366,6 +1397,8 @@ function revisarTonoAlAire() {
 function renderBpmDeck(d) {
   const c = d.libId != null ? lib.canciones.find(x => x.id === d.libId) : null;
   d.bpm = c?.bpm || null; d.camelot = c?.camelot || null; d.tono = c?.tono || null; d.primerBeat = c?.primer_beat ?? null;
+  const sug = calcularSugerida(d, c);
+  if (sug !== d.sugerida) { d.sugerida = sug; renderMark(d); }
   const b = $('.bpm', d.el), k = $('.keyTag', d.el);
   const real = d.bpm ? d.bpm * ritmoBase(d) : null; // BPM que suena, con la velocidad del deck
   b.textContent = real ? real.toFixed(1) : '—';

@@ -108,6 +108,7 @@ kbd+kbd{margin-left:3px}
 .bar .fill{position:absolute;top:0;bottom:0;left:0;width:0;background:color-mix(in srgb,var(--c) 30%,transparent)}
 .bar .head{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--text);left:0}
 .bar .mark{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--warn);display:none}
+.bar .markSug{position:absolute;top:0;bottom:0;width:0;margin-left:-1px;border-left:2px dashed var(--warn);opacity:.8;display:none}
 .bar .markFin{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--out);display:none}
 .deck.ending .bar{animation:blink 1s infinite}
 @keyframes blink{50%{box-shadow:0 0 0 2px var(--warn) inset}}
